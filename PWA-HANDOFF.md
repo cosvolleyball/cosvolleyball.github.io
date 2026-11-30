@@ -14,6 +14,20 @@ Both sites have independent manifest identities, home pages, install icons, Appl
 
 6. For an actual desktop installation check, serve the COS Pages artifact at localhost with Tournament Builder’s built directory mounted beneath `/tournament_builder/`. Run `CHROME_BIN=/path/to/chrome xvfb-run -a node tests/browser/installed-apps.mjs http://127.0.0.1:4192` from the COS repository. It uses a temporary desktop profile and checks both simultaneous installations, standalone windows, launch URLs, and cross-site links.
 
-## Release candidates
+## Completed release
 
-COS PR #14 at a0a4fd7 and Tournament Builder PR #11 at a5d0505 are awaiting the final disposable Supabase rehearsal. In the event of interruption, check each PR head and CI status, and resume from step 5. The deployment branches still serve their previous releases. Standalone desktop installation passed in [GitHub Actions](https://github.com/cosvolleyball/cosvolleyball.github.io/actions/runs/46458519968). Both engines passed the six paired 320/390/1280 px scenarios and the warm-cache update check. COS passed 47 registration and 56 team tests plus both browser smoke suites. Tournament Builder passed 59 tests, the production build, 6 round progression and 9 dashboard scenarios. Offline score and registration attempts made no writes and explicit online retries worked. The 7 additional mobile/desktop landing and organizer scenarios passed. No physical iPhone or Android installation has been exercised.
+| Repository | Production | Retained development branch head | Pull request and deployment |
+| --- | --- | --- | --- |
+| COS Volleyball | `main` at `9bf6ddd` | `a0a4fd7` | [PR 14](https://github.com/cosvolleyball/cosvolleyball.github.io/pull/14), [Pages](https://github.com/cosvolleyball/cosvolleyball.github.io/actions/runs/46460009218) |
+| Tournament Builder | `master` at `4dbb3f9` | `a5d0505` | [PR 11](https://github.com/cosvolleyball/tournament_builder/pull/11), [Pages](https://github.com/cosvolleyball/tournament_builder/actions/runs/46459997326) |
+
+Both PRs were squash-merged after joint validation. Each production tree matches its tested feature tree. Neither merge contains this handoff. There are no outstanding implementation steps.
+
+## Validation
+
+- The existing suites passed 47 COS registration and organizer checks, 56 Teams Manager tests and 59 Tournament Builder tests. Both browser engines passed the Teams Manager smoke suite, and the [full local Supabase rehearsal](https://github.com/cosvolleyball/cosvolleyball.github.io/actions/runs/46459343193) passed.
+- Paired app tests passed in Chromium and WebKit at widths of 320, 390 and 1280 pixels. They exercised manifests, decoded icons, links in both directions, public registration, invitation and management links, organizer login and logout, offline rejection, reconnect and explicit retry. Both engines loaded updated assets in an existing browser context.
+- The [desktop Chrome installation rehearsal](https://github.com/cosvolleyball/cosvolleyball.github.io/actions/runs/46458519968) installed both identities in one profile, launched each in standalone mode and followed both cross-site links.
+- Six round progression and nine Find My Team scenarios passed with isolated data. Disconnected pool, single- and double-elimination score attempts did not reach the write RPC. Seven additional tournament landing, mobile scoring and organizer layout tests passed.
+- Both Pages runs succeeded. Thirty-eight public files matched the expected release builds byte for byte. All three entry pages matched and both manifests returned the correct MIME type. Mobile WebKit exercised reciprocal links from the live pages and public Supabase reads. Find My Team rendered an active playoff division and navigated to its assigned matchup.
+- No production data or database schema was changed for validation. Physical iPhone and Android installation, browser share menus and OS-specific app handoff were not exercised. GitHub Pages advertises a 10-minute normal HTTP cache window. Refreshing after it expires loads the updated entry document. An offline cold launch depends on the browser.
