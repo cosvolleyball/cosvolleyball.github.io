@@ -27,3 +27,9 @@ This serves the site files, including the homepage's configured connection to Su
 - [Maintenance notes](BACKLOG.md) record deferred work and feature history.
 
 GitHub Pages publishes the contents of `website/`. Database scripts, tests and guides are available in the repository.
+
+## Home Screen app
+
+COS Volleyball can be opened from a Home Screen icon. Open the site's home page in a supported browser. On iPhone, the share menu offers **Add to Home Screen** and, on supported versions, **Open as Web App**. On Android, the browser menu may offer **Install app** or **Add to Home screen**. Each volleyball site has its own icon and launch page.
+
+Live data and submissions require a connection. An open page shows a notice when the device goes offline. There is no service worker, offline submission queue, or app-managed response cache.

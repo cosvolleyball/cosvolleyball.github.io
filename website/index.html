@@ -6,6 +6,11 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#072b44">
   <meta name="description" content="Sign up for Colorado Springs pickup volleyball. Browse open gyms, reserve your spot, and play.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="COS Volleyball">
+  <script type="module" src="connection.mjs"></script>
   <title>Colorado Springs Pickup Volleyball</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
@@ -37,13 +42,12 @@
     <nav class="site-nav" aria-label="Main navigation">
       <a href="./#events" id="events-nav">Events</a>
       <a href="./teams/" id="teams-manager-link">Teams Manager</a>
-      <a  href="/tournament_builder/"
-          target="_blank"
-          rel="noopener noreferrer">Tournaments</a>
+      <a href="/tournament_builder/">Tournaments</a>
       <a href="?dashboard=1" id="organizer-link" class="nav-organizer">Organizer Login</a>
     </nav>
   </div>
 </header>
+<div id="connection-status" class="connection-status" role="status" hidden>You’re offline. Reconnect to see live updates or save changes.</div>
 <section class="hero" aria-label="Welcome to Colorado Springs Pickup Volleyball">
   <div class="hero-photo" aria-hidden="true"></div>
   <div class="hero-overlay" aria-hidden="true"></div>

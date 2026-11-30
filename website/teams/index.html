@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#072b44">
+  <link rel="manifest" href="../manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="COS Volleyball">
+  <script type="module" src="../connection.mjs"></script>
+  <link rel="apple-touch-icon" sizes="180x180" href="../apple-touch-icon.png">
   <title>Teams Manager | Colorado Springs Pickup Volleyball</title>
   <meta name="description" content="Live court assignments, teams and volleyball games at Colorado Springs Pickup Volleyball.">
   <link rel="icon" type="image/svg+xml" href="../favicon.svg">
@@ -22,11 +28,12 @@
       <nav class="site-nav" aria-label="Main navigation">
         <a href="../#events">Events</a>
         <a href="./" aria-current="page">Teams Manager</a>
-        <a href="/tournament_builder/" target="_blank" rel="noopener noreferrer">Tournaments</a>
+        <a href="/tournament_builder/">Tournaments</a>
         <a href="../?dashboard=1" id="tm-organizer-link" class="nav-organizer">Organizer Login</a>
       </nav>
     </div>
   </header>
+<div id="connection-status" class="connection-status" role="status" hidden>You’re offline. Reconnect to see live updates or save changes.</div>
 
   <main class="tm-page" id="main-content" tabindex="-1">
     <div class="tm-heading">

@@ -45,6 +45,9 @@ jobs:
           test -f website/styles.css
           test -f website/app.js
 
+      - name: Prepare versioned website assets
+        run: python3 scripts/prepare_pages.py "$RUNNER_TEMP/pages" "$GITHUB_SHA"
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
@@ -52,7 +55,7 @@ jobs:
         uses: actions/upload-pages-artifact@v4
         with:
           name: github-pages-${{ github.run_attempt }}
-          path: ./website
+          path: ${{ runner.temp }}/pages
 
       - name: Deploy to GitHub Pages
         id: deployment

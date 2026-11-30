@@ -8,6 +8,7 @@ const root=path.resolve(import.meta.dirname,"../website/teams");
 const page=fs.readFileSync(path.join(root,"index.html"),"utf8");
 const app=fs.readFileSync(path.join(root,"teams.mjs"),"utf8")
   .replace(/^import [^\n]*;\n/gm,"");
+const connection=fs.readFileSync(path.join(root,"../connection.mjs"),"utf8").replace("export async","async");
 const optionsCode=fs.readFileSync(path.join(root,"rotation-options.mjs"),"utf8")
   .replace("export function rotationOptions","function rotationOptions");
 const profileCode=fs.readFileSync(path.join(root,"profile-options.mjs"),"utf8").replace(/^export /gm,"");
@@ -95,7 +96,7 @@ async function boot({initialSnapshot,organizer=false,organizerRoster=[],
     "const generateBalancedTeams=()=>({teams:[],qualityScore:0});\n"+
     "const scoreBalancedDraft=()=>0;\n"+
     "const suggestSharedRolePairs=()=>[];\n"+
-    profileCode+"\n"+optionsCode+"\n"+app+"\nwindow.__tm={refresh};");
+    connection+"\n"+profileCode+"\n"+optionsCode+"\n"+app+"\nwindow.__tm={refresh};");
   await new Promise(resolve=>setTimeout(resolve,40));
   return {
     dom,calls,errs,

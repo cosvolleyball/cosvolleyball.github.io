@@ -5,7 +5,7 @@ import {networkInterfaces} from 'node:os';
 import path from 'node:path';
 
 export async function serveTeamsPreview({api, publicKey, lan}) {
-  const adapter=Object.values(networkInterfaces()).flat().find(address=>
+  const adapter=lan && Object.values(networkInterfaces()).flat().find(address=>
     address?.family==='IPv4'&&!address.internal&&
     /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address.address));
   if(lan&&!adapter)throw Error('No private LAN address found; connect the computer and phone to the same trusted Wi-Fi.');
@@ -15,13 +15,14 @@ export async function serveTeamsPreview({api, publicKey, lan}) {
   const root=path.resolve(import.meta.dirname,'../website');
   const allowed=new Map([
     ['/styles.css','styles.css'],['/favicon.svg','favicon.svg'],
-    ['/favicon-192.png','favicon-192.png'],
+    ...['connection.mjs','manifest.webmanifest','apple-touch-icon.png','favicon-192.png','favicon-512.png']
+      .map(name=>['/'+name,name]),
     ...['dm-sans-latin-wght-normal', ...[600,700,800].map(w=>'barlow-condensed-latin-'+w+'-normal')]
       .map(name=>['/fonts/'+name+'.woff2','fonts/'+name+'.woff2']),
     ...['index.html','teams.mjs','teams.css','scheduling.mjs','balancing.mjs','rotation-options.mjs','profile-options.mjs']
       .map(name=>['/teams/'+name,'teams/'+name])
   ]);
-  const types={'.html':'text/html','.css':'text/css','.mjs':'text/javascript','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'};
+  const types={'.webmanifest':'application/manifest+json','.html':'text/html','.css':'text/css','.mjs':'text/javascript','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'};
   const login=`<!doctype html><meta name="viewport" content="width=device-width"><title>Local organizer sign-in</title>
   <h1>Local test organizer</h1><p>The practice password appears in the host terminal.</p>
   <form><label>Email <input id="email" value="organizer@phone-review.example.invalid" type="email" required autocomplete="username"></label><br>
