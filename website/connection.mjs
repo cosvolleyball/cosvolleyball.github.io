@@ -9,6 +9,6 @@ updateConnectionStatus();
 
 // Reject offline actions before the network request starts. Only an explicit retry can submit them.
 export async function liveFetch(input, init) {
-  if (!navigator.onLine) throw new TypeError("You’re offline. Reconnect and try again.");
+  if (navigator.onLine === false) throw new TypeError("You’re offline. Reconnect and try again.");
   return fetch(input, { ...init, cache: "no-store" });
 }

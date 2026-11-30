@@ -3032,3 +3032,19 @@ input:focus, select:focus, textarea:focus {
   font-weight: 600;
   text-align: center;
 }
+
+@media (max-width: 640px) {
+  .site-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .25rem .75rem;
+  }
+  .site-nav > a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    white-space: normal;
+    text-align: center;
+  }
+}
