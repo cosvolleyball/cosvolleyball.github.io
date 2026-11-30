@@ -19,7 +19,7 @@ export async function serveTeamsPreview({api, publicKey, lan}) {
       .map(name=>['/'+name,name]),
     ...['dm-sans-latin-wght-normal', ...[600,700,800].map(w=>'barlow-condensed-latin-'+w+'-normal')]
       .map(name=>['/fonts/'+name+'.woff2','fonts/'+name+'.woff2']),
-    ...['index.html','teams.mjs','teams.css','scheduling.mjs','balancing.mjs','rotation-options.mjs','profile-options.mjs']
+    ...['index.html','teams.mjs','teams.css','public-feed.mjs','display/index.html','display/display.css','display/display.mjs','display/board.mjs','scheduling.mjs','balancing.mjs','rotation-options.mjs','profile-options.mjs']
       .map(name=>['/teams/'+name,'teams/'+name])
   ]);
   const types={'.webmanifest':'application/manifest+json','.html':'text/html','.css':'text/css','.mjs':'text/javascript','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'};
@@ -45,11 +45,11 @@ export async function serveTeamsPreview({api, publicKey, lan}) {
       if(pathname==='/staging-login'){
         res.writeHead(200,{'Content-Type':'text/html'}).end(login);return;
       }
-      if(pathname==='/teams/')pathname='/teams/index.html';
+      if(['/teams/','/teams/display/'].includes(pathname))pathname+='index.html';
       const file=allowed.get(pathname);
       if(!file){res.writeHead(404).end('Only the local Teams Manager preview is served here.');return;}
       let content=await readFile(path.join(root,file));
-      if(file==='teams/index.html')content=content.toString().replace('<head>',
+      if(file==='teams/index.html' || file==='teams/display/index.html')content=content.toString().replace('<head>',
         '<head><script src="/staging-config.js"></script>').replaceAll('../?dashboard=1','/staging-login');
       res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream'}).end(content);
     }catch{res.writeHead(500).end('Local preview unavailable.');}

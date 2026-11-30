@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#072b44">
+  <title>Gym Display | COS Volleyball</title>
+  <link rel="icon" href="../../favicon.svg">
+  <link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <link rel="stylesheet" href="./display.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="../../favicon-192.png" width="60" height="60" alt=""><span>COS <b>Volleyball</b></span></div>
+    <div class="event"><h1 id="event-name">Gym Display</h1><p id="rotation"></p></div>
+    <div class="tools">
+      <span id="signal" role="status">Connecting…</span>
+      <nav aria-label="Display controls"><a href="../">Teams Manager</a><button id="fullscreen" hidden>Fullscreen</button></nav>
+    </div>
+  </header>
+  <p id="connection-status" role="status" hidden>Offline · Live updates paused</p>
+  <main id="board"><section class="empty"><h2>Connecting to Teams Manager…</h2></section></main>
+  <script type="module" src="./display.mjs"></script>
+</body>
+</html>

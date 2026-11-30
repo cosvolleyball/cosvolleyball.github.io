@@ -317,3 +317,5 @@
 .tm-checklist .tm-buttons { margin-top: 1rem; }
 .tm-payment-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem 0; }
 .tm-payment-row strong { flex: 1 1 10rem; overflow-wrap: anywhere; }
+
+.tm-display-link { display: inline-flex; align-items: center; min-height: 44px; gap: .5rem; color: #075b6c; font-weight: 700; }
