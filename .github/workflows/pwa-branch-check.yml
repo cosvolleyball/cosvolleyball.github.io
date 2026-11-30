@@ -1,0 +1,38 @@
+name: Validate installed volleyball apps
+on:
+  push:
+    branches: [feature/pwa-standalone-navigation]
+permissions:
+  contents: read
+jobs:
+  installed-apps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: cosvolleyball/tournament_builder
+          ref: a5d0505f52c34660f4757fbbf8df140073f6e073
+          path: tournament
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+        working-directory: tournament
+      - run: npm run build
+        working-directory: tournament
+        env:
+          VITE_SUPABASE_URL: https://fixture.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: fixture
+      - run: npm ci
+        working-directory: tests/browser
+      - name: Install both apps and launch in standalone windows
+        run: |
+          python3 scripts/prepare_pages.py "$RUNNER_TEMP/site" "$GITHUB_SHA"
+          cp -R tournament/dist "$RUNNER_TEMP/site/tournament_builder"
+          python3 -m http.server 4192 --bind 127.0.0.1 --directory "$RUNNER_TEMP/site" &
+          server=$!
+          trap 'kill "$server"' EXIT
+          export CHROME_BIN="$(command -v google-chrome)"
+          xvfb-run -a node tests/browser/installed-apps.mjs http://127.0.0.1:4192
