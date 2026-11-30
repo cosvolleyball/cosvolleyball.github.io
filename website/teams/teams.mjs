@@ -18,7 +18,9 @@ const selectedConfig = productionHost
   ? PRODUCTION_CONFIG
   : window.TEAMS_MANAGER_STAGING_CONFIG;
 const supabase = selectedConfig?.url && selectedConfig?.publishableKey
-  ? createClient(selectedConfig.url,selectedConfig.publishableKey)
+  ? createClient(selectedConfig.url,selectedConfig.publishableKey, {
+    global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) }
+  })
   : null;
 const $ = id => document.getElementById(id);
 const escapeHtml = (value = "") => String(value).replace(/[&<>"']/g, c => ({

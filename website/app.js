@@ -9,7 +9,9 @@ import {
 const SUPABASE_URL = "https://mfumtentefcuysibknyl.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_JGD9JifuMwGF37U2SCxRig_PvgA8psg";
 const configured = SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("PASTE_") && !SUPABASE_ANON_KEY.includes("PASTE_");
-const supabase = configured ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+const supabase = configured ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) }
+  }) : null;
 
 // ── Shared display helpers and state ───────────────────────────────────────
 const $ = (id) => document.getElementById(id);
