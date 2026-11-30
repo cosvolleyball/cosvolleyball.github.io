@@ -7,6 +7,7 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const root = path.resolve(__dirname, "../website");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const connection = fs.readFileSync(path.join(root, "connection.mjs"), "utf8").replace("export async", "async");
 const results = [];
 (async () => {
   let dom,
@@ -76,7 +77,7 @@ const results = [];
     dom.window.addEventListener("error", (event) => errors.push(event.message));
     dom.window.eval("(" + mockInit.toString() + ")()");
     dom.window.eval(
-      app.replace(
+      app.replace('import { liveFetch } from "./connection.mjs";', connection).replace(
         /^import[\s\S]*?;\n/,
         "const createClient=()=>window.fakeSupabase;\n",
       ) +

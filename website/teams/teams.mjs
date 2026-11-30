@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.119.2/es2022/supabase-js.bundle.mjs";
+import { liveFetch } from "../connection.mjs";
 import { generateBalancedTeams, scoreBalancedDraft, suggestSharedRolePairs } from "./balancing.mjs";
 import { rotationOptions } from "./rotation-options.mjs";
 import { normalizedGender, normalizedPosition, positionChoices } from "./profile-options.mjs";
@@ -19,7 +20,7 @@ const selectedConfig = productionHost
   : window.TEAMS_MANAGER_STAGING_CONFIG;
 const supabase = selectedConfig?.url && selectedConfig?.publishableKey
   ? createClient(selectedConfig.url,selectedConfig.publishableKey, {
-    global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) }
+    global: { fetch: liveFetch }
   })
   : null;
 const $ = id => document.getElementById(id);

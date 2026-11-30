@@ -1,6 +1,7 @@
 import {
   createClient
 } from "https://esm.sh/@supabase/supabase-js@2.119.2/es2022/supabase-js.bundle.mjs";
+import { liveFetch } from "./connection.mjs";
 
 // Public browser configuration. Replace only the two placeholders below.
 // These values are safe to expose to a browser: Supabase Row Level Security
@@ -10,7 +11,7 @@ const SUPABASE_URL = "https://mfumtentefcuysibknyl.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_JGD9JifuMwGF37U2SCxRig_PvgA8psg";
 const configured = SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("PASTE_") && !SUPABASE_ANON_KEY.includes("PASTE_");
 const supabase = configured ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) }
+    global: { fetch: liveFetch }
   }) : null;
 
 // ── Shared display helpers and state ───────────────────────────────────────

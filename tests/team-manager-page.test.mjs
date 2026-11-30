@@ -23,7 +23,7 @@ test("Teams Manager is isolated from existing app.js initialization",()=>{
   const doc=dom.window.document;
   assert.equal(doc.title,"Teams Manager | Colorado Springs Pickup Volleyball");
   const scripts=[...doc.querySelectorAll("script")].map(s=>s.getAttribute("src"));
-  assert.deepEqual(scripts,["./teams.mjs"]);
+  assert.deepEqual(scripts,["../connection.mjs","./teams.mjs"]);
   assert(doc.querySelector('#tm-public'));
   assert(doc.querySelector('#tm-public-content'));
   assert(doc.querySelector('#tm-status'));
