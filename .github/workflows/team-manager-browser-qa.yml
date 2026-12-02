@@ -46,3 +46,6 @@ jobs:
 
       - name: Test actual narrow and desktop viewport controls with fake Supabase client
         run: node tests/browser/smoke.mjs
+
+      - name: Test the read-only gym display and 1080p layout
+        run: node tests/browser/gym-display.mjs

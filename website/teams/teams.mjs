@@ -4,20 +4,8 @@ import { generateBalancedTeams, scoreBalancedDraft, suggestSharedRolePairs } fro
 import { rotationOptions } from "./rotation-options.mjs";
 import { normalizedGender, normalizedPosition, positionChoices } from "./profile-options.mjs";
 
-// Public publishable browser credentials, matching the main site's client.
-// Never embed service_role credentials or privileged data in this module.
-const PRODUCTION_CONFIG = {
-  url: "https://mfumtentefcuysibknyl.supabase.co",
-  publishableKey: "sb_publishable_JGD9JifuMwGF37U2SCxRig_PvgA8psg"
-};
-// A preview served from localhost or any nonproduction domain must NOT
-// silently connect to the real COS Volleyball Supabase project.
-// Explicitly set window.TEAMS_MANAGER_STAGING_CONFIG before this module
-// runs in a temporary preview, using only a STAGING publishable key.
-const productionHost = window.location.hostname === "cosvolleyball.github.io";
-const selectedConfig = productionHost
-  ? PRODUCTION_CONFIG
-  : window.TEAMS_MANAGER_STAGING_CONFIG;
+import { selectedConfig, watchPublicChanges } from "./public-feed.mjs";
+
 const supabase = selectedConfig?.url && selectedConfig?.publishableKey
   ? createClient(selectedConfig.url,selectedConfig.publishableKey, {
     global: { fetch: liveFetch }
@@ -1389,41 +1377,7 @@ $("tm-end-session").addEventListener("click",()=>void action(async()=>{
   feedback("Session ended. Organizer statistics are shown below.");
   await refresh(true);
 }));
-// Database-triggered Broadcast messages carry only revision and active flag.
-// We NEVER render the untrusted broadcast payload; always fetch the
-// server-sanitized tm_public_snapshot(). Rate-limit malicious/noisy
-// notifications to at most one refresh per 1.2 seconds.
-let publicChangesChannel=null;
-let realtimeRefreshTimer=null;
-let lastRealtimeRefreshAt=0;
-function scheduleRealtimeRefresh() {
-  if(document.hidden || realtimeRefreshTimer!==null)return;
-  const delay=Math.max(200,1200-(Date.now()-lastRealtimeRefreshAt));
-  realtimeRefreshTimer=setTimeout(()=>{
-    realtimeRefreshTimer=null;
-    lastRealtimeRefreshAt=Date.now();
-    void refresh();
-  },delay);
-}
-function connectRealtime() {
-  try {
-    publicChangesChannel=supabase
-      .channel("teams-manager:public",{config:{private:false}})
-      .on("broadcast",{event:"changed"},()=>{
-        scheduleRealtimeRefresh();
-      })
-      .subscribe(status=>{
-        // Catch anything that changed between our initial snapshot request
-        // and joining the channel. Failures fall back to periodic polling.
-        if(status==="SUBSCRIBED")scheduleRealtimeRefresh();
-        if(["CHANNEL_ERROR","TIMED_OUT"].includes(status)){
-          console.warn("Teams Manager live connection interrupted; polling remains enabled");
-        }
-      });
-  } catch(err) {
-    console.warn("Teams Manager live connection unavailable; polling remains enabled",err);
-  }
-}
+let stopPublicChanges;
 (async()=>{
   if(!supabase) {
     $("tm-status").textContent="Preview not connected";
@@ -1443,7 +1397,7 @@ function connectRealtime() {
       }),0);
     });
     await refresh(true, true);
-    connectRealtime();
+    stopPublicChanges ??= watchPublicChanges(supabase,refresh);
   } catch(e) {
     console.error("Teams Manager initialization error",e);
     feedback("Teams Manager could not initialize.",true);
@@ -1451,7 +1405,7 @@ function connectRealtime() {
 })();
 // Recovery fallback: a lost WebSocket, suspended mobile tab or missed event
 // must never leave the court schedule stale indefinitely.
-setInterval(()=>{if(supabase&&!document.hidden)void refresh();},8000);
+
 document.addEventListener("visibilitychange",()=>{
   if(supabase&&!document.hidden)void action(async()=>{
     await refresh(true, true);
@@ -1460,13 +1414,11 @@ document.addEventListener("visibilitychange",()=>{
 window.addEventListener("pageshow",event=>{
   if(supabase&&event.persisted)void action(async()=>{
     await refresh(true, true);
-    if(!publicChangesChannel)connectRealtime();
+    stopPublicChanges ??= watchPublicChanges(supabase,refresh);
   });
 });
 window.addEventListener("pagehide",()=>{
   clearOrganizer();
-  if(realtimeRefreshTimer!==null)clearTimeout(realtimeRefreshTimer);
-  realtimeRefreshTimer=null;
-  if(publicChangesChannel)void supabase.removeChannel(publicChangesChannel);
-  publicChangesChannel=null;
+  stopPublicChanges?.();
+  stopPublicChanges=null;
 });
