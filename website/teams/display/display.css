@@ -63,3 +63,5 @@ li small{display:block;color:#445c70;font-size:.78em}
   .courts{grid-template-columns:1fr}.court,.up{padding:.7rem .85rem}
 }
 @media (orientation:landscape) and (min-width:600px){.courts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.guest{margin-top:.18em;border-top:1px dashed #8fa6b2}.guest small{display:inline;font-weight:700}

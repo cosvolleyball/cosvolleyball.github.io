@@ -33,3 +33,9 @@ GitHub Pages publishes the contents of `website/`. Database scripts, tests and g
 COS Volleyball can be opened from a Home Screen icon. Open the site's home page in a supported browser. On iPhone, the share menu offers **Add to Home Screen** and, on supported versions, **Open as Web App**. On Android, the browser menu may offer **Install app** or **Add to Home screen**. Each volleyball site has its own icon and launch page.
 
 Live data and submissions require a connection. An open page shows a notice when the device goes offline. There is no service worker, offline submission queue, or app-managed response cache.
+
+### Gym Display
+
+[Gym Display](https://cosvolleyball.github.io/teams/display/) shows published teams, live courts and the next game on each court. Teams Manager includes an **Open Gym Display** link. The page can stay open before teams are published and between rotations. Fullscreen is available in supporting browsers.
+
+Team colors follow the published team numbers. A temporary substitute remains on their rotation roster and also appears as a game sub for the borrowing team. Transfers change the rotation roster itself. A stale indicator preserves the last successful view during a connection interruption. The short rotation identifier comes from the published rotation ID.

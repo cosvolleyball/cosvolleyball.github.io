@@ -43,7 +43,7 @@ function restForRound(teams,games,round,court) {
 export function boardView(s,subs={},ended=false) {
   const name = s?.active ? s.event_title || "Volleyball session" : "Gym Display";
   const teams=s?.teams || [], games=s?.games || [];
-  if (!s?.active || !s.rotation_id || !teams.length) {
+  if (!s?.active || !s.rotation_id || !["published","completed","ended_early"].includes(s.rotation_status) || !teams.length) {
     const title = s?.active ? "Teams are being prepared" : ended ? "Session complete" : "No active session";
     return {name,rotation:"",html:'<section class="empty"><h2>'+title+'</h2><p>Published teams and court assignments will appear here automatically.</p></section>'};
   }
@@ -54,9 +54,15 @@ export function boardView(s,subs={},ended=false) {
     : (rounds.length>1?"Rounds ":"Round ")+rounds.join(" & ");
   const rotation='Rotation '+String(s.rotation_id).slice(0,8).toUpperCase()+' · '+s.format+'v'+s.format+' · '+round;
   const temporary=new Map();
+  const guests=new Map();
   for(const {current,court} of courts) {
     if(current && ["ready","playing"].includes(current.status)) {
-      for(const sub of subs[current.id] || []) temporary.set(sub.player_id,{team:lookup(teams,sub.team_id),court});
+      for(const sub of subs[current.id] || []) {
+        temporary.set(sub.player_id,{team:lookup(teams,sub.team_id),court});
+        const names=guests.get(sub.team_id) || [];
+        names.push(sub.name);
+        guests.set(sub.team_id,names);
+      }
     }
   }
   const rosters=teams.map(t=>{
@@ -65,7 +71,8 @@ export function boardView(s,subs={},ended=false) {
       const note=assignment?.team ? '<small>Sub for '+esc(assignment.team.label)+' · Court '+assignment.court+'</small>' : '';
       return '<li>'+esc(p.name)+note+'</li>';
     }).join("");
-    return '<article class="roster tone-'+hue(t)+'"><h3>'+esc(t.label)+'</h3><p class="duty">'+teamDuty(t,courts,closed)+'</p><ul>'+members+'</ul></article>';
+    const visitors=(guests.get(t.id)||[]).map(name=>'<li class="guest">'+esc(name)+' <small>Game sub</small></li>').join("");
+    return '<article class="roster tone-'+hue(t)+'"><h3>'+esc(t.label)+'</h3><p class="duty">'+teamDuty(t,courts,closed)+'</p><ul>'+members+visitors+'</ul></article>';
   }).join("");
   const current=courts.map(({court,current:g,previous})=>{
     const detail=g && (g.winner_team_id ? g : previous);
@@ -74,7 +81,9 @@ export function boardView(s,subs={},ended=false) {
     return '<article class="court"><div class="court-head"><h3>Court '+court+'</h3><span class="status '+esc(g?.status)+'">'+(statusText[g?.status]||"Waiting")+'</span></div>'+
       (g?'<div class="match">'+matchup(teams,g)+'</div><div class="foot"><span>Round '+Number(g.round)+'</span>'+outcome+'</div>':'<p>Awaiting schedule</p>')+'</article>';
   }).join("");
-  const upcoming=courts.map(({court,next})=>{
+  const upcoming=courts.map(view=>{
+    const {court}=view;
+    const next=closed ? null : view.next;
     const rest=next ? restForRound(teams,games,next.round,court) : "";
     return '<article class="up"><div class="court-head"><h3>Court '+court+'</h3>'+(next?'<span>Round '+Number(next.round)+'</span>':'')+'</div>'+
       (next?'<div class="match">'+matchup(teams,next)+'</div>'+(rest?'<p class="detail">'+rest+'</p>':''):'<p>No further game this rotation</p>')+'</article>';

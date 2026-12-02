@@ -1,4 +1,4 @@
-// Two independent browser sessions talking to real Auth, PostgREST and Realtime.
+// Organizer, player and gym display talking to the disposable local stack.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 
@@ -10,8 +10,9 @@ try {
   const guest = await browser.newContext({viewport:{width:390,height:844}, isMobile:true,hasTouch:true});
   const organizer = await host.newPage();
   const player = await guest.newPage();
+  const display = await browser.newPage({viewport:{width:1920,height:1080}});
   const problems = [];
-  for (const page of [organizer, player]) {
+  for (const page of [organizer, player, display]) {
     page.setDefaultTimeout(25000);
     page.on('dialog', dialog => dialog.accept());
     page.on('pageerror', error => problems.push(error.message));
@@ -22,6 +23,8 @@ try {
       await route.abort();
     });
   }
+  await display.goto(new URL("display/", preview).href);
+  await display.getByRole("heading",{name:"No active session"}).waitFor();
   await player.goto(preview.href);
   await player.getByText('No active volleyball session right now.').waitFor();
   await player.locator('nav').getByRole('link',{name:'Organizer Login',exact:true}).waitFor();
@@ -31,6 +34,7 @@ try {
   await organizer.locator('nav a.is-signed-in').filter({hasText:'Organizer Dashboard'}).waitFor();
   await organizer.locator('#tm-source-event').selectOption('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
   await organizer.locator('#tm-start-form button[type="submit"]').click();
+  await display.getByRole('heading',{name:'Teams are being prepared'}).waitFor();
   await organizer.getByText('25 available · 0 no-shows · 1 pending',{exact:true}).waitFor();
   assert.equal(await organizer.locator('[data-player-row]').count(), 26);
   assert.equal(await organizer.locator('#tm-roster').getByText('Cancelled Player').count(), 0);
@@ -74,6 +78,7 @@ try {
     await organizer.locator('#tm-save-draft').click();
     await organizer.locator('#tm-publish').click();
     await player.waitForFunction(n=>document.querySelectorAll('#tm-public .tm-team').length===n, teamCount);
+    await display.waitForFunction(n=>document.querySelectorAll('.roster').length===n,teamCount);
   }
   await publish(4,6);
   const sizes = await player.locator('#tm-public .tm-team').evaluateAll(cards=>cards.map(card=>card.querySelectorAll('li').length));
@@ -86,6 +91,7 @@ try {
   for (const court of await player.locator('.tm-court').all())
     await court.locator('[data-tm-game-action="start"]').first().click();
   await player.waitForFunction(()=>document.querySelectorAll('.tm-game.is-playing').length===2);
+  await display.waitForFunction(()=>document.querySelectorAll('.court .playing').length===2);
   const seven=player.locator('#tm-public .tm-team').filter({has:player.locator('li:nth-child(7)')});
   const teamLabel=await seven.getByRole('heading').innerText();
   const members=await seven.locator('li').allTextContents();
@@ -124,6 +130,8 @@ try {
   await transfer.waitFor({state:'detached'});
   await organizer.locator('#tm-end-session').click();
   await player.getByText('No active volleyball session right now.').waitFor();
+  await display.getByRole('heading',{name:'Session complete'}).waitFor();
+  assert.equal(await display.locator('.roster, form').count(),0);
   await organizer.locator('#tm-final-stats').waitFor();
   assert.match(await organizer.locator('#tm-final-stats-body').innerText(),/Practice Walk-in/);
   const winners=await organizer.locator('#tm-final-stats-body tbody tr').evaluateAll(rows=>
