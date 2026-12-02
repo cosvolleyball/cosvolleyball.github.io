@@ -466,6 +466,9 @@ function openSignup(id) {
   $("player-name").focus();
 }
 $("close-dialog").addEventListener("click",()=>$("signup-dialog").close());
+$("signup-dialog").addEventListener("cancel", event => {
+  if ($("submit-signup").disabled) event.preventDefault();
+});
 // Client-side email checks: syntax and likely domain typos. No claim is made
 // that the mailbox exists; ownership verification requires sending email.
 const knownEmailTypos={
@@ -525,23 +528,39 @@ function updateEmailHint() {
 $("player-email").addEventListener("input",updateEmailHint);
 $("player-email").addEventListener("blur",updateEmailHint);
 $("signup-form").addEventListener("submit",async ev=>{
-  ev.preventDefault(); if(!supabase){
+  ev.preventDefault();
+  const btn = $("submit-signup");
+  if (btn.disabled) return;
+  if(!supabase){
     $("signup-error").textContent="The website isn't connected to Supabase yet.";return;
   }
   const emailError=emailProblem($("player-email").value);
   if (emailError){
     $("signup-error").textContent=emailError;$("player-email").focus();return;
   }
-  const calendarSourceEvent = eventCache.find(e=>e.id===$("event-id").value);
-  const btn=$("submit-signup");btn.disabled=true;btn.textContent="Registering…";$("signup-error").textContent="";
-  const { data, error } = await  supabase.rpc("register_for_open_gym",{
-    p_event_id:$("event-id").value,p_name:$("player-name").value.trim(),
-    p_email:$("player-email").value.trim(),p_phone:null,
-    p_payment_method:$("payment-method").value,
-    // The database validates the token; event IDs cannot bypass private-event access.
-    p_invite_token: invitedEvent?.id === $("event-id").value ? validInviteToken : null
-  });
-  btn.disabled=false;btn.textContent="Confirm registration";
+  const eventId = $("event-id").value;
+  const submittedEmail = $("player-email").value.trim();
+  const calendarSourceEvent = eventCache.find(e=>e.id===eventId);
+  btn.disabled = true;
+  $("close-dialog").disabled = true;
+  btn.textContent = "Registering…";
+  $("signup-error").textContent = "";
+  let data, error;
+  try {
+    ({data, error} = await supabase.rpc("register_for_open_gym", {
+      p_event_id: eventId, p_name: $("player-name").value.trim(),
+      p_email: submittedEmail, p_phone: null,
+      p_payment_method: $("payment-method").value,
+      // The database validates the token; event IDs cannot bypass private-event access.
+      p_invite_token: invitedEvent?.id === eventId ? validInviteToken : null
+    }));
+  } catch (requestError) {
+    error = requestError;
+  } finally {
+    btn.disabled = false;
+    $("close-dialog").disabled = false;
+    btn.textContent = "Confirm registration";
+  }
   if (error) {
     if (error.code === "VB001") {
       $("signup-error").textContent = "You’re banned from registering. Contact an organizer if you have questions.";
@@ -552,12 +571,13 @@ $("signup-form").addEventListener("submit",async ev=>{
       $("registration-ban-title").focus();
       return;
     }
-    $("signup-error").textContent=error.message.includes("duplicate")?"You already have a registration for this event.":error.message;return;
+    const message = error.message || "Registration could not be confirmed. Please try again.";
+    $("signup-error").textContent = message.includes("duplicate") ? "You already have a registration for this event." : message;
+    return;
   }
   $("signup-dialog").close();
   // Email delivery happens asynchronously. Do not claim a message was
   // delivered immediately, and never display the bearer management token.
-  const submittedEmail = $("player-email").value.trim();
   const emailGuidance =
   "A confirmation email should arrive shortly. Check Spam/Junk if you " +
   "don't see it. For help, email cospickupvolleyball@gmail.com.";
