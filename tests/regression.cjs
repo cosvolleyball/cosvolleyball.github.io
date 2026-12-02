@@ -709,6 +709,37 @@ const results = [];
       true
     );
   });
+  await test("Registration blocks duplicate submits and restores retry after a rejected request", async () => {
+    await boot();
+    assert.equal(await page.evaluate(async () => {
+      const byId = id => document.getElementById(id);
+      byId("player-email").value = "first@example.com";
+      const pending = Promise.withResolvers();
+      let attempts = 0;
+      fakeSupabase.rpc = async (name, args) => {
+        if (name !== "register_for_open_gym") return {data: []};
+        attempts++;
+        if (attempts === 1) return pending.promise;
+        return {data: {status:"registered"}};
+      };
+      const submit = () => byId("signup-form").dispatchEvent(new Event("submit", {cancelable:true}));
+      const escape = new Event("cancel", {cancelable:true});
+      submit();
+      submit();
+      byId("signup-dialog").dispatchEvent(escape);
+      if (attempts !== 1 || !escape.defaultPrevented || !byId("close-dialog").disabled) return false;
+      pending.reject(new Error("Connection interrupted"));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (byId("submit-signup").disabled || byId("close-dialog").disabled ||
+          byId("signup-error").textContent !== "Connection interrupted") return false;
+      byId("signup-dialog").close = () => {};
+      byId("registration-success-dialog").showModal = () => {};
+      submit();
+      byId("player-email").value = "changed@example.com";
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return attempts === 2 && byId("registration-success-email").textContent === "first@example.com";
+    }), true);
+  });
   await test("Ban popup shows only the current reason as plain text", async () => {
     await boot();
     assert.equal(await page.evaluate(async () => {
