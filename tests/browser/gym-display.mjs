@@ -122,6 +122,18 @@ try{
       await page.screenshot({path:path.join(process.env.GYM_SCREENSHOTS,"Gym-Display-"+count+"-Teams.png")});
     }
   }
+  for (const size of [9,12,14]) {
+    const dense=snapshot(6,6);
+    for (const team of dense.teams) {
+      while (team.players.length<size) team.players.push({
+        id:team.id+"extra"+team.players.length,name:"Hayden Montgomery"
+      });
+    }
+    dense.event_title="Open gym with "+size+" players per roster";
+    await change(dense);
+    await page.getByRole("heading",{name:dense.event_title}).waitFor();
+    await layout();
+  }
   // Different courts can be in different rounds. Never restart the completed court.
   const mixed=snapshot(6,4);
   mixed.games.filter(g=>g.court===1).forEach(g=>{g.status="completed";g.winner_team_id=g.team_a_id;});
