@@ -25,7 +25,7 @@ function snapshot(count,format) {
   else schedule=sixTeamRotation(ids,ids[0],ids[3]);
   const games=schedule.map(g=>({id:g.court+"-"+g.round,court:g.court,round:g.round,
     team_a_id:g.teams[0],team_b_id:g.teams[1],status:g.round===1?"ready":"scheduled"}));
-  return {active:true,session_id:"session",rotation_id:"31ca5200-0000-0000-0000-000000000000",rotation_status:"published",
+  return {active:true,session_id:"session",rotation_id:"31ca5200-0000-0000-0000-000000000000",rotation_status:"published",rotation_number:3,
     revision:1,event_title:"Front Range Open Gym",format,teams,games,private_stats:"PRIVATE"};
 }
 
@@ -49,7 +49,7 @@ await page.route("**/*",async route=>{
     return route.fulfill({status:fail?503:200,json:method==="tm_public_snapshot"?state:subs[req.postDataJSON().p_game_id]||[]});
   }
   if(u.origin===site && u.pathname==="/vendor/supabase-js-2.119.2.mjs") return route.fulfill({contentType:"text/javascript",
-    body:'export function createClient(url,key,options){ if(options.auth.persistSession || options.auth.detectSessionInUrl) throw Error("Persistent session");return {channel(){return {on(t,f,fn){window.broadcast=fn;return this},subscribe(){return this}}},removeChannel(){}}}'});
+    body:'export function createClient(url,key,options){ if(options.auth.persistSession || options.auth.detectSessionInUrl) throw Error("Persistent session");return {channel(){return {on(t,f,fn){window.broadcast=fn;return this},subscribe(fn){window.subscriptionStatus=fn;return this}}},removeChannel(){}}}'});
   assert.equal(u.origin,site);
   if(req.isNavigationRequest()) docs++;
   const file=path.resolve(root,"."+u.pathname+(u.pathname.endsWith("/")?"index.html":""));
@@ -86,6 +86,18 @@ try{
   await page.goto(site+"/teams/display/");
   await page.getByRole("heading",{name:"No active session"}).waitFor();
   await page.waitForFunction(()=>typeof window.broadcast==="function");
+  const subscribed = page.waitForResponse(response=>response.url().endsWith("/tm_public_snapshot"));
+  await page.evaluate(()=>window.subscriptionStatus("SUBSCRIBED"));
+  await page.clock.runFor(1250);
+  await subscribed;
+  const idleStart = reads.length;
+  await page.clock.fastForward(27000);
+  assert.equal(reads.length,idleStart);
+  const watchdog = page.waitForResponse(response=>response.url().endsWith("/tm_public_snapshot"));
+  await page.clock.fastForward(2000);
+  await watchdog;
+  assert.equal(reads.length,idleStart+1);
+  await page.evaluate(()=>window.subscriptionStatus("CHANNEL_ERROR"));
   assert.equal(await page.getByRole("link",{name:"Teams Manager"}).getAttribute("href"),"../");
   assert.equal(await page.locator("form,input,select,textarea").count(),0);
   assert.equal(await page.locator("button").count(),1);
@@ -107,6 +119,7 @@ try{
     } else subs={};
     await change(fixture);
     await page.waitForFunction(([count,format])=>document.querySelectorAll(".roster").length===count && document.querySelector("#rotation").textContent.includes(format+"v"+format),[count,format]);
+    assert.match(await page.locator("#rotation").textContent(), /^Rotation 3 · /);
     assert.equal(await page.locator(".roster li:not(.guest)").count(),fixture.teams.reduce((n,t)=>n+t.players.length,0));
     assert(!(await board.innerText()).includes("PRIVATE"));
     await layout();
@@ -145,8 +158,9 @@ try{
   const five=snapshot(5,6);
   const player=five.teams[1].players.pop();
   five.teams[0].players.push({...player,name:"Transferred player"});
-  await change({...five,rotation_id:"b064f811-next"});
+  await change({...five,rotation_id:"b064f811-next",rotation_number:4});
   await page.locator(".roster").first().getByText("Transferred player").waitFor();
+  assert.match(await page.locator("#rotation").textContent(), /^Rotation 4 · /);
   assert.equal(await page.locator(".guest").count(),0);
   const prior=await board.innerHTML(), subCount=reads.filter(r=>r==="tm_public_game_subs").length;
   fail=true;

@@ -27,12 +27,12 @@ async function read(method,args={}) {
 async function refresh() {
   if (document.hidden || !selectedConfig) return;
   if (!navigator.onLine) { unavailable(); return; }
-  if (lastGood && Date.now()-lastGood>16000) unavailable();
+  if (lastGood && Date.now()-lastGood>40000) unavailable();
   if (busy) { pending=true; return; }
   busy=true;
   try {
     const s=await read("tm_public_snapshot");
-    const key=JSON.stringify([s.active,s.session_id,s.rotation_id,s.revision]);
+    const key=JSON.stringify([s.active,s.session_id,s.rotation_id,s.rotation_number,s.revision]);
     if(key!==lastKey) {
       const subs={};
       if (s.rotation_status==="published" && s.teams?.length===6) {
@@ -58,7 +58,7 @@ async function refresh() {
 }
 function startWatching() {
   stopWatching?.();
-  stopWatching=watchPublicChanges(liveClient,refresh);
+  stopWatching=watchPublicChanges(liveClient,refresh,{livePollMs:30000});
 }
 if (selectedConfig) {
   startWatching();
