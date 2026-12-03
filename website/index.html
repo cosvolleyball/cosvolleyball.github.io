@@ -249,7 +249,7 @@
           <div class="form-grid">
             <label>Event title<input id="event-title" required maxlength="120" placeholder="Saturday Open Gym"></label>
             <label>Venue<input id="event-venue" required maxlength="180" value="Hillside Community Center"></label>
-            <label>Event date<input id="event-date" type="date" required><span class="field-help">Choose the event date. No date is preselected.</span></label>
+            <label>Event date<input id="event-date" type="date" required><span class="field-help">Dates and times use Colorado Springs local time.</span></label>
             <div class="start-time-field" role="group" aria-labelledby="event-start-heading">
               <span id="event-start-heading" class="group-label">Start time</span>
               <div class="start-time-inputs">
@@ -264,7 +264,7 @@
               <option value="60">1 hour</option><option value="90">1 hour 30 minutes</option><option value="120">2 hours</option><option value="150">2 hours 30 minutes</option><option value="180" selected>3 hours (default)</option><option value="210">3 hours 30 minutes</option><option value="240">4 hours</option><option value="270">4 hours 30 minutes</option><option value="300">5 hours</option><option value="360">6 hours</option><option value="custom">Custom duration…</option>
             </select></label>
             <label id="custom-duration-wrap" hidden>Custom duration (minutes)<input id="event-duration-custom" type="number" min="1" max="10080" step="1" value="180"></label>
-            <div class="event-end-preview" role="status" aria-live="polite" aria-atomic="true"><span class="event-end-preview-label">Calculated end time</span><strong id="event-end-preview">Choose an event date</strong><span class="event-end-preview-hint">Calculated automatically using the selected duration.</span></div>
+            <div class="event-end-preview" role="status" aria-live="polite" aria-atomic="true"><span class="event-end-preview-label">Calculated end time</span><strong id="event-end-preview">Choose an event date</strong><span class="event-end-preview-hint">Uses the selected duration. For a repeated clock hour, new events use the first occurrence.</span></div>
             <label>Price per player (USD)<input id="event-price" type="number" min="0" step="0.01" value="5" required></label>
             <label>Capacity<input id="event-capacity" type="number" min="1" max="500" value="24" required></label>
             <label>Event host / organizer name<input id="event-host" maxlength="100" placeholder="Name of the person hosting (optional)"></label>

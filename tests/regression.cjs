@@ -1,5 +1,5 @@
 // Run: cd tests && npm ci && npm test
-process.env.TZ = "America/Denver";
+process.env.TZ ??= "America/Denver";
 // Executes real application JavaScript against the real HTML in JSDOM with an isolated fake backend; never contacts Supabase.
 const { JSDOM } = require("jsdom");
 const fs = require("node:fs");
@@ -96,6 +96,37 @@ const results = [];
     }
   }
   await boot();
+  await test("Event cards and editor use Denver dates and handle DST gaps and repeated hours", async () => {
+    await boot("?dashboard=1");
+    assert.equal(await page.evaluate(() => {
+      const event = {id:"dst", title:"Test", venue:"Gym", starts_at:"2026-11-01T08:15:00Z",
+        ends_at:"2026-11-01T10:15:00Z", price_cents:500, capacity:20};
+      const date = document.getElementById("event-date");
+      testing.editEvent(event);
+      if (date.value !== "2026-11-01" ||
+          testing.calculatedEventTimes()?.start.getTime() !== Date.parse(event.starts_at)) return false;
+      delete date.dataset.originalStart;
+      if (testing.calculatedEventTimes()?.start.toISOString() !== "2026-11-01T07:15:00.000Z") return false;
+      date.value = "2026-03-08";
+      document.getElementById("event-hour").value = "02";
+      if (testing.calculatedEventTimes() !== null) return false;
+      const card = testing.eventCard({...event,starts_at:"2026-07-09T01:00:00Z",ends_at:"2026-07-09T03:00:00Z"});
+      return card.includes("Wednesday, July 8") && card.includes("7:00 PM MDT") && card.includes("9:00 PM MDT");
+    }), true);
+  });
+  await test("Finance event choices include the oldest rows past the API page limit", async () => {
+    await boot("?dashboard=1");
+    assert.equal(await page.evaluate(async () => {
+      testing.setOrganizer(true);
+      const rows = Array.from({length:1001}, (_,i) => ({id:"event-"+i,title:"Event "+i,starts_at:"2030-01-01T00:00:00Z"}));
+      window.queryHandler = q => {
+        const range = q.ops.find(op=>op[0]==="range");
+        return {data:q.table==="events" && range ? rows.slice(range[1],range[2]+1) : []};
+      };
+      await testing.loadFinance();
+      return document.getElementById("finance-event").options.length === 1002;
+    }), true);
+  });
   await test("Dashboard batches roster pages and builds controls when an event opens", async () => {
     await boot("?dashboard=1");
     const result = await page.evaluate(async () => {
