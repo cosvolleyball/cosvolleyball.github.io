@@ -1304,8 +1304,8 @@ async function loadAdminEvents(){
     if(error)alert(error.message);
     if (!dashboardRequested) await loadEvents();if(validInviteToken)await loadInvitedEvent();await loadAdminEvents();
   }));
-  document.querySelectorAll("[data-cancel-event]").forEach(b=>b.addEventListener("click",async()=>{
-    const event=events.find(e=>e.id===b.dataset.cancelEvent);
+  $("admin-events").querySelectorAll("[data-cancel-event]").forEach(b=>b.addEventListener("click",async()=>{
+    const event=eventsById.get(b.dataset.cancelEvent);
     if(!event)return;
     const message = [
       `Cancel “${event.title}”?`,
@@ -1324,8 +1324,8 @@ async function loadAdminEvents(){
     else notice(`Event cancelled: ${event.title}. Registration and payment records were retained.`);
     if (!dashboardRequested) await loadEvents();if(validInviteToken)await loadInvitedEvent();await loadAdminEvents();
   }));
-  document.querySelectorAll("[data-delete-event]").forEach(b=>b.addEventListener("click",async()=>{
-    const event=events.find(e=>e.id===b.dataset.deleteEvent);
+  $("admin-events").querySelectorAll("[data-delete-event]").forEach(b=>b.addEventListener("click",async()=>{
+    const event=eventsById.get(b.dataset.deleteEvent);
     if(!event)return;
     const count=(await supabase.from("registrations").select("id",{
       count:"exact",head:true
