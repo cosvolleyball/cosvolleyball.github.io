@@ -2,7 +2,15 @@
 
 ## Release state
 
-Owner manual Phase 2 production testing passed. Production base `bdb66b8` on `main`. Phase 3 development branch `security/phase-3-review`, draft [PR #18](https://github.com/cosvolleyball/cosvolleyball.github.io/pull/18). Explicit owner approval is required to release. No production database, Auth, secrets, Pages or application changes were made. The review used read-only hosted catalog, advisor, organization and public Auth settings, source and synthetic fixtures.
+**Released and verified.** The owner approved [PR #18](https://github.com/cosvolleyball/cosvolleyball.github.io/pull/18) at `b33c5c5`. The production branch `main` now points to [`f8e2ba1`](https://github.com/cosvolleyball/cosvolleyball.github.io/commit/f8e2ba18927ef2eca6316ee123a93bf64ad5b408). Its tree matches the reviewed candidate. [Successful Pages deployment](https://github.com/cosvolleyball/cosvolleyball.github.io/actions/runs/47061558473)
+
+Before the migration, the owner accepted a recovery copy scoped to the function and nine table privileges affected. An isolated PostgreSQL restore reproduced the prior function body and all nine grants. Reapplying the migration there passed the registration privacy checks. The archived SQL contains database definitions and grants only. Its SHA-256 is `f8a1417a1a83cd9a83cf59aeb67f1af7760c88257aec8415013acd7ebabe4392`. A full production data backup remains unverified. [Recovery copy](recovery/phase-3-pre-release/registration-function-and-grants.sql)
+
+Supabase recorded `registration_privacy` as `20261203075152` before the merge. The live six-argument function matched the rehearsed definition. The seven-argument retry function and both execution ACLs matched their preflight state. RLS remained enabled on all three tables. The authenticated role retained event and registration CRUD and organizer membership lookup; the nine additional privileges were absent. The hosted security advisor reported the same four categories and counts as the development review.
+
+The public Pages endpoint served seven checked files byte-for-byte from the approved build, including the local SDK. A fresh anonymous WebKit session loaded the live event feed, organizer sign-in screen, public Teams Manager and Gym Display. Authenticated sign-in, registration submission and email delivery were not exercised against production. Earlier isolated workflow tests are documented below. Phase 2 manual production testing passed before release.
+
+The owner approved the release and scoped recovery copy. COS Auth account creation, registration verification, disciplinary emails, off-site backups and paid password screening remain separate decisions.
 
 | Severity | Finding and disposition |
 | --- | --- |
@@ -31,7 +39,7 @@ Reviewed HTML-template sinks, escaped user-visible fields, DOM text assignment, 
 - npm audit found zero known findings for the locked site test, browser test and SDK builder packages. Gitleaks scanned locally available Git history with redacted output. Five matches were intentionally public browser keys and one was documentation text. No privileged credential confirmed in scanned history. GitHub secret values were not inspected. Actions testing uses read-only contents permissions. Pages deployment also has Pages/OIDC write permissions in the deployment workflow. Tests/build and deployment share that job, and third-party action tags are mutable. Splitting the job or pinning audited revisions is an optional workflow follow-up.
 - The Free organization tier and disabled leaked-password protection were confirmed. Exact private Auth session lifetime, refresh-token policy, password settings and an existing owner-managed production backup were not independently evidenced. No production Auth settings were exercised or real accounts created. The external email worker was outside these two repositories.
 
-## Decisions and release procedure
+## Pre-release decisions and recovery procedure
 
 1. Approve or defer the code/migration release independently of the following product decisions. Decide whether to close COS Auth self-signup, move individual disciplinary reasons to the mailbox, or introduce a short-lived email confirmation before reserving a place. Confirmation would add a registration step and needs rules for pending spots, expiry, resends, lost email and organizer check-ins. A lighter option is to retain immediate booking and notify recipients with the management link, as today. Event-specific codes for public game-day changes would add player friction. No event code is proposed for this release.
 2. Confirm the owner, destination, retention and most recent successful restore for encrypted off-site backups; keep credentials, payment/contact data and dumps outside Git. Supabase recommends regular off-site exports on Free. Its leaked-password screening requires Pro or higher. Select a plan or explicitly accept that feature gap. No paid change, backup automation or production export was initiated. [Backup guidance](https://supabase.com/docs/guides/platform/backups) · [Password security](https://supabase.com/docs/guides/auth/password-security)
