@@ -21,6 +21,10 @@ The owner authorized implementation and release. The scope covers event cancella
 - Existing 108 automated cases and the Pages build passed. `tests/browser/organizer-submissions.mjs` passed with WebKit at 390px. It covers server rejection, control recovery, repeated submits, simulated loss after commit, same-tab reload, deliberate identical entries, event cancellation and guarded permanent deletion.
 - The isolated PostgreSQL test used the Phase 4 event/organizer schema and production-matching finance definitions, constraints, policies and attribution trigger, with synthetic rows. Four concurrent inserts with the same UUID produced one record on each path. Repeating the same payload with a new UUID produced a separate record. Event audit and finance attribution matched expectations.
 
+## Production release
+
+The reviewed source is deployed from `main` at `1761fc8`. The production tree matches the reviewed candidate. Live HTML, app, connection module, SDK and stylesheet matched the prepared Pages build. Read-only WebKit checks loaded the event feed, organizer sign-in page, public Teams Manager and Gym Display. Authenticated write behavior was verified with synthetic fixtures. [Successful Pages deployment](https://github.com/cosvolleyball/cosvolleyball.github.io/actions/runs/47189571189)
+
 ## Recovery
 
 If a frontend regression appears, revert the approved merge or redeploy the prior Pages revision `7e9ab1e`. The change has no database rollback. Existing event and financial records remain under the same primary keys and policies.
