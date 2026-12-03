@@ -2,7 +2,11 @@
 
 ## Release state
 
-Development and isolated validation finished. Awaiting explicit owner release approval. Phase 3 manual testing is complete per owner. The production baseline is `main` at `f8e2ba1`. Candidate `perf/phase-4` at `55666b6`. [Draft PR #19](https://github.com/cosvolleyball/cosvolleyball.github.io/pull/19)
+**Released and verified.** The owner approved [PR #19](https://github.com/cosvolleyball/cosvolleyball.github.io/pull/19). Production `main` is at [`7e9ab1e`](https://github.com/cosvolleyball/cosvolleyball.github.io/commit/7e9ab1ee93b925b896f26b7eb2c048613506aa7b), whose tree matches the reviewed `perf/phase-4` candidate `55666b6`. [Successful Pages deployment](https://github.com/cosvolleyball/cosvolleyball.github.io/actions/runs/47184382488)
+
+Supabase recorded `gym_display_rotation_number` as `20261203192234` before merge. The live function body matched the reviewed migration. Owner, execution grants and security settings matched the pre-release definition. The [recovery copy](recovery/phase-4-pre-release/tm_public_snapshot.sql) records the previous definition and grants.
+
+Ten served assets matched the release build. A read-only WebKit check in the Asia/Tokyo time zone verified that the public event feed still shows Mountain Time, and loaded the organizer sign-in screen, Teams Manager and Gym Display. There was no active rotation in production during verification. Numbering and the connected/fallback timing were verified in isolated tests. Physical TV testing remains open.
 
 | Checkpoint | Change |
 | --- | --- |
@@ -33,6 +37,6 @@ COS public upcoming-event and public roster RPCs still use a single response. Ex
 
 - All four COS PR workflows passed, including [Teams Manager local Supabase integration](https://github.com/cosvolleyball/cosvolleyball.github.io/actions/runs/47183125282).
 
-## Release and recovery
+## Release procedure and recovery
 
 After explicit approval, verify the reviewed candidate SHA and unchanged production baseline. Capture the current `tm_public_snapshot()` definition and grants in the release record. Apply the single additive migration transactionally to COS. Verify recorded migration, function ACL and the public field when a designated test rotation is available. Then merge PR #19 to `main`, confirm the Pages workflow and verify the live public event and Gym Display routes. A former client ignores the added JSON key, so the earlier Pages revision can be redeployed independently. The former function can also be restored from the captured definition without modifying data. The migration has no table backfill. Record actual deployed SHAs and evidence in the Master Project Record after verification.
