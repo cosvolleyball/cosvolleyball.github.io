@@ -7,7 +7,7 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const root = path.resolve(__dirname, "../website");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
-const connection = fs.readFileSync(path.join(root, "connection.mjs"), "utf8").replace("export async", "async");
+const connection = fs.readFileSync(path.join(root, "connection.mjs"), "utf8").replace(/^export /gm, "");
 const results = [];
 (async () => {
   let dom,
@@ -79,7 +79,7 @@ const results = [];
     Object.defineProperty(dom.window.crypto, "subtle", {value: require("node:crypto").webcrypto.subtle});
     dom.window.eval("(" + mockInit.toString() + ")()");
     dom.window.eval(
-      app.replace('import { liveFetch } from "./connection.mjs";', connection).replace(
+      app.replace('import { liveFetch, readPages } from "./connection.mjs";', connection).replace(
         /^import[\s\S]*?;\n/,
         "const createClient=()=>window.fakeSupabase;\n",
       ) +

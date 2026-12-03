@@ -98,7 +98,8 @@ async function openPage({snapshot,organizer=false,width=1280,height=850,
                 data:table==="organizers"?{user_id:"fake-org-id"}:null,
                 error:null
               }),
-              order:async()=>({
+              order(){return this;},
+              range:async()=>({
                 data:table==="events"?[{
                   id:"fake-event",title:"Fictional Open Gym",
                   status:"published",starts_at:"2026-11-16T23:00:00Z",

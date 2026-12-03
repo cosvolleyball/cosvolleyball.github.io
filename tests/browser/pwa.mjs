@@ -109,7 +109,9 @@ async function run(browser, engine, width) {
     assert.equal(new URL(page.url()).pathname,prefix);
     assert.equal(await page.evaluate(()=>document.referrer),'');
     await checkManifest(page,prefix);
+    const recoveringDirectory = page.waitForRequest(request => new URL(request.url()).pathname === '/rest/v1/tournaments');
     await checkConnection(page,context);
+    await recoveringDirectory;
     const back=page.getByRole('link',{name:'Return to COS Volleyball'});
     assert(await back.isVisible());
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
@@ -128,11 +130,17 @@ async function run(browser, engine, width) {
     await page.locator('button[title="Sign out"]').click();
     await cosTab.reload();
     await cosTab.locator('#admin-panel').waitFor({state:'visible'});
+    await cosTab.locator('#dashboard-tab-finance').click();
+    await cosTab.locator('#finance-status').getByText('Showing 0 recorded transactions.').waitFor();
+    assert(await cosTab.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    assert(await cosTab.locator('#finance-date').isVisible());
     await cosTab.close();
     await page.locator('.topbar-actions').getByRole('button',{name:'Organizer sign in'}).waitFor();
     await back.click();
     assert.equal(page.url(),origin+'/');
+    const recoveringEvents = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/rpc/public_open_gym_events'));
     await checkConnection(page,context);
+    await recoveringEvents;
     await page.locator('#organizer-link').click();
     await page.locator('#admin-panel').waitFor({state:'visible'});
     await page.locator('#signout').click();

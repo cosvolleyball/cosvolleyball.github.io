@@ -12,3 +12,17 @@ export async function liveFetch(input, init) {
   if (navigator.onLine === false) throw new TypeError("You’re offline. Reconnect and try again.");
   return fetch(input, { ...init, cache: "no-store" });
 }
+
+// Callers provide a deterministic order before adding the PostgREST range.
+export async function readPages(query, current = () => true) {
+  const rows = [];
+  const pageSize = 500;
+  for (let start = 0; current(); start += pageSize) {
+    const {data, error} = await query(start, start + pageSize - 1);
+    if (error) throw error;
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return rows;
+}

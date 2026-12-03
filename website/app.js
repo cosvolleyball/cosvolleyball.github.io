@@ -1,7 +1,7 @@
 import {
   createClient
 } from "./vendor/supabase-js-2.119.2.mjs";
-import { liveFetch } from "./connection.mjs";
+import { liveFetch, readPages } from "./connection.mjs";
 
 // Public browser configuration. Replace only the two placeholders below.
 // These values are safe to expose to a browser: Supabase Row Level Security
@@ -99,20 +99,6 @@ function notice(message, error=false) {
 
 function unavailable() {
   $("events").innerHTML = `<div class="empty-state"><h3>Events are temporarily unavailable</h3><p>Please try again later.</p></div>`;
-}
-
-// Callers provide a deterministic order before adding the PostgREST range.
-async function readPages(query, current = () => true) {
-  const rows = [];
-  const pageSize = 500;
-  for (let start = 0; current(); start += pageSize) {
-    const {data, error} = await query(start, start + pageSize - 1);
-    if (error) throw error;
-    const page = data ?? [];
-    rows.push(...page);
-    if (page.length < pageSize) break;
-  }
-  return rows;
 }
 
 // ── Upcoming events and private organizer listings ────────────────────────
@@ -1750,13 +1736,19 @@ async function loadPhase8EventAudit() {
       <tbody>${descriptions}</tbody></table></div>`;
 }
 
+function loadPublicRoute() {
+  if (dashboardRequested) return;
+  if (inviteToken === null && manageToken === null) void loadEvents();
+  if (inviteToken !== null) void loadInvitedEvent();
+  if (manageToken !== null) void loadManageRegistration();
+}
+
 if(!configured){
   unavailable();
   $("admin-message").textContent="Setup required: add the Supabase URL and anon key in app.js.";
 }
 else {
-  if (!dashboardRequested && inviteToken === null && manageToken === null) loadEvents();
-  if (inviteToken !== null) loadInvitedEvent();
-  if (manageToken !== null) loadManageRegistration();
+  loadPublicRoute();
+  window.addEventListener("online", loadPublicRoute);
   refreshAdmin();
 }
