@@ -31,6 +31,8 @@ COS public upcoming-event and public roster RPCs still use a single response. Ex
 - Prepared Pages artifact and targeted WebKit checks passed. Tests exercised registration retry, reconnect, check-in, mobile finance layout, Teams Manager game controls and logout, plus Gym Display at 1080p.
 - Isolated PostgreSQL tests passed for migration on the Phase 3 schema, unchanged grants, exact public projection, draft exclusion, and fresh Team Manager migration installation with source rows unchanged. See `db/tests/gym_display_rotation_number.sql`.
 
+- All four COS PR workflows passed, including [Teams Manager local Supabase integration](https://github.com/cosvolleyball/cosvolleyball.github.io/actions/runs/47183125282).
+
 ## Release and recovery
 
 After explicit approval, verify the reviewed candidate SHA and unchanged production baseline. Capture the current `tm_public_snapshot()` definition and grants in the release record. Apply the single additive migration transactionally to COS. Verify recorded migration, function ACL and the public field when a designated test rotation is available. Then merge PR #19 to `main`, confirm the Pages workflow and verify the live public event and Gym Display routes. A former client ignores the added JSON key, so the earlier Pages revision can be redeployed independently. The former function can also be restored from the captured definition without modifying data. The migration has no table backfill. Record actual deployed SHAs and evidence in the Master Project Record after verification.
