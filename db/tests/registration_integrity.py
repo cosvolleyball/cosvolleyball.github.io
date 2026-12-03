@@ -4,10 +4,11 @@ import json
 import os
 import subprocess
 from uuid import uuid4
+from time import monotonic, sleep
 
 if os.environ.get('PGHOST') not in ('localhost', '127.0.0.1'):
     raise SystemExit('Set PGHOST to the disposable local database.')
-event, actor, invite = (str(uuid4()) for _ in range(3))
+event, race_event, actor, invite = (str(uuid4()) for _ in range(4))
 owner = f"set role authenticated; set request.jwt.claim.sub='{actor}'; "
 
 
@@ -21,8 +22,8 @@ def sql(query, expected_error=None):
     return result.stdout.strip()
 
 
-def signup(name, key, token=invite):
-    return (f"set role anon; select public.register_for_open_gym('{event}','Fixture',"
+def signup(name, key, token=invite, event_id=event):
+    return (f"set role anon; select public.register_for_open_gym('{event_id}','Fixture',"
             f"'{name}@example.invalid',null,'cash','{token}','{key}')")
 
 
@@ -31,11 +32,57 @@ def race(*queries):
         return list(pool.map(sql, queries))
 
 
+def check_roster_import():
+    # Hold the last signup uncommitted. Session startup must wait, then include
+    # its newly confirmed player even when no matching profile existed before.
+    holder = subprocess.Popen(['psql','-XqAt','-v','ON_ERROR_STOP=1'],
+        stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    tag = 'phase2-roster-' + str(uuid4())
+    waiter = None
+    try:
+        holder.stdin.write("begin; " + signup('roster-late',uuid4(),event_id=race_event) + ";\n\\echo LOCKED\n")
+        holder.stdin.flush()
+        for line in holder.stdout:
+            if line.strip() == 'LOCKED':
+                break
+        else:
+            raise RuntimeError(holder.stderr.read())
+        # Isolate session, profiles and broadcast side effects in the fixture.
+        statement = f"""begin; {owner} select public.tm_org_start_session('{race_event}',6::smallint);
+            reset role;
+            select count(*) from public.tm_session_players sp join public.tm_sessions s on s.id=sp.session_id
+              join public.registrations r on r.id=sp.registration_id where s.event_id='{race_event}'
+              and r.player_email='roster-late@example.invalid' and sp.attendance='present';
+            rollback;"""
+        waiter = subprocess.Popen(['psql','-XqAt','-v','ON_ERROR_STOP=1','-c',statement],
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env={**os.environ,'PGAPPNAME':tag})
+        deadline=monotonic()+8
+        while sql(f"select count(*) from pg_stat_activity where application_name='{tag}' and wait_event_type='Lock'")!='1':
+            if waiter.poll() is not None or monotonic()>deadline:
+                raise RuntimeError('Roster import did not wait for signup')
+            sleep(0.025)
+        _, errors = holder.communicate('commit;\n',timeout=10)
+        assert holder.returncode==0, errors
+        rows, errors = waiter.communicate(timeout=10)
+        assert waiter.returncode==0 and rows.splitlines()[-1]=='1', (rows,errors)
+    finally:
+        for process in (holder,waiter):
+            if process and process.poll() is None:
+                process.kill()
+                process.wait()
+
+
 try:
     sql(f"""insert into auth.users(id) values('{actor}');
         insert into public.organizers(user_id) values('{actor}');
         insert into public.events(id,title,venue,starts_at,ends_at,capacity,status,visibility,invite_token)
         values('{event}','Integrity fixture','Gym',now()+interval '1 day',now()+interval '2 days',1,'published','private','{invite}');""")
+    sql(f"""insert into public.events(id,title,venue,starts_at,ends_at,capacity,status)
+        values('{race_event}','Capacity fixture','Gym',now(),now()+interval '1 day',1,'published')""")
+    contenders = race(*(signup(f'claim{i}',uuid4(),event_id=race_event) for i in range(6)))
+    assert sorted(json.loads(r)['status'] for r in contenders)==['registered']+['waitlisted']*5
+    sql(owner+f"update public.events set capacity=7 where id='{race_event}'")
+    check_roster_import()
     key = uuid4()
     first, retry = map(json.loads, race(signup('original',key),signup('original',key)))
     assert first == retry and first['status']=='registered' and 'manage_token' not in retry
@@ -69,7 +116,7 @@ try:
     # A failed registration leaves capacity and existing records intact.
     sql(signup('invalid..email',uuid4()),'valid email')
     assert sql(f"select count(*) from public.registrations where event_id='{event}'")=='8'
-    print('PASS receipt replay, duplicate constraint, capacity, ordered cancellation/promotion, access and paid snapshots')
+    print('PASS receipt replay, duplicate constraint, capacity, ordered cancellation/promotion, access paid snapshots and queued roster import')
 finally:
-    sql(f"delete from public.registrations where event_id='{event}'; delete from public.events where id='{event}';"
-        f"delete from public.event_audit_log where event_id='{event}'; delete from auth.users where id='{actor}';")
+    sql(f"delete from public.registrations where event_id in ('{event}','{race_event}'); delete from public.events where id in ('{event}','{race_event}');"
+        f"delete from public.event_audit_log where event_id in ('{event}','{race_event}'); delete from auth.users where id='{actor}';")
