@@ -19,7 +19,7 @@ const results = [];
     window.fakeSupabase = {
       auth: {
         getSession: async () => ({ data: { session: window.session } }),
-        onAuthStateChange: () => {},
+        onAuthStateChange: callback => { window.authChanged = callback; },
         signOut: async () => {
           window.session = null;
           return {};
@@ -75,6 +75,8 @@ const results = [];
       runScripts: "outside-only",
     });
     dom.window.addEventListener("error", (event) => errors.push(event.message));
+    dom.window.TextEncoder = TextEncoder;
+    Object.defineProperty(dom.window.crypto, "subtle", {value: require("node:crypto").webcrypto.subtle});
     dom.window.eval("(" + mockInit.toString() + ")()");
     dom.window.eval(
       app.replace('import { liveFetch } from "./connection.mjs";', connection).replace(
@@ -333,6 +335,21 @@ const results = [];
       await page.locator("meta[name=robots]").getAttribute("content"),
       "noindex,nofollow",
     );
+  });
+  await test("An account switch clears organizer data before the next membership check", async () => {
+    await boot("?dashboard=1");
+    const cleared = await page.evaluate(async () => {
+      window.session = {user:{id:"first"}};
+      window.queryHandler = q => ({data:q.table === "organizers" ? {user_id:"first"} : []});
+      await testing.refreshAdmin();
+      document.getElementById("admin-events").textContent = "First organizer roster";
+      document.getElementById("finance-note").value = "First organizer note";
+      window.session = {user:{id:"second"}};
+      window.authChanged("SIGNED_IN", window.session);
+      return document.getElementById("admin-panel").hidden &&
+        !document.getElementById("admin-events").textContent && !document.getElementById("finance-note").value;
+    });
+    assert.equal(cleared, true);
   });
   await test("Late dashboard response cannot restore data after logout", async () => {
     await boot("?dashboard=1");
@@ -715,11 +732,12 @@ const results = [];
       const byId = id => document.getElementById(id);
       byId("player-email").value = "first@example.com";
       const pending = Promise.withResolvers();
+      const started = Promise.withResolvers();
       let attempts = 0;
       fakeSupabase.rpc = async (name, args) => {
         if (name !== "register_for_open_gym") return {data: []};
         attempts++;
-        if (attempts === 1) return pending.promise;
+        if (attempts === 1) { started.resolve(); return pending.promise; }
         return {data: {status:"registered"}};
       };
       const submit = () => byId("signup-form").dispatchEvent(new Event("submit", {cancelable:true}));
@@ -727,6 +745,7 @@ const results = [];
       submit();
       submit();
       byId("signup-dialog").dispatchEvent(escape);
+      await started.promise;
       if (attempts !== 1 || !escape.defaultPrevented || !byId("close-dialog").disabled) return false;
       pending.reject(new Error("Connection interrupted"));
       await new Promise(resolve => setTimeout(resolve, 0));

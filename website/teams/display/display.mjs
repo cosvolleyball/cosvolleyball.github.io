@@ -64,7 +64,7 @@ if (selectedConfig) {
   startWatching();
   void refresh();
   // Static reads and polling work even when the optional realtime SDK is unavailable.
-  import("https://esm.sh/@supabase/supabase-js@2.119.2/es2022/supabase-js.bundle.mjs")
+  import("../../vendor/supabase-js-2.119.2.mjs")
     .then(({createClient})=>{
       liveClient=createClient(selectedConfig.url,selectedConfig.publishableKey,{
         auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:"gym-display-anonymous"}

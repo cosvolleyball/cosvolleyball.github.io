@@ -10,7 +10,7 @@ assert(['localhost','127.0.0.1'].includes(new URL(origin).hostname));
 const profile = await mkdtemp(path.join(tmpdir(),'volleyball-pwa-'));
 const context = await chromium.launchPersistentContext(profile,{
   executablePath:process.env.CHROME_BIN, headless:false,
-  args:['--host-resolver-rules=MAP *.supabase.co ~NOTFOUND, MAP esm.sh ~NOTFOUND']
+  args:['--host-resolver-rules=MAP *.supabase.co ~NOTFOUND']
 });
 try {
   const inspector = context.pages()[0];

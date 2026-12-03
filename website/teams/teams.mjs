@@ -1,4 +1,4 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.119.2/es2022/supabase-js.bundle.mjs";
+import { createClient } from "../vendor/supabase-js-2.119.2.mjs";
 import { liveFetch } from "../connection.mjs";
 import { generateBalancedTeams, scoreBalancedDraft, suggestSharedRolePairs } from "./balancing.mjs";
 import { rotationOptions } from "./rotation-options.mjs";

@@ -14,6 +14,7 @@ export async function serveTeamsPreview({api, publicKey, lan}) {
   const config={url:api.origin,publishableKey:publicKey};
   const root=path.resolve(import.meta.dirname,'../website');
   const allowed=new Map([
+    ["/vendor/supabase-js-2.119.2.mjs","vendor/supabase-js-2.119.2.mjs"],
     ['/styles.css','styles.css'],['/favicon.svg','favicon.svg'],
     ...['connection.mjs','manifest.webmanifest','apple-touch-icon.png','favicon-192.png','favicon-512.png']
       .map(name=>['/'+name,name]),
@@ -28,7 +29,7 @@ export async function serveTeamsPreview({api, publicKey, lan}) {
   <form><label>Email <input id="email" value="organizer@phone-review.example.invalid" type="email" required autocomplete="username"></label><br>
   <label>Password <input id="password" type="password" required autocomplete="current-password"></label><br><button>Sign in</button></form><p id="message"></p>
   <script src="/staging-config.js"></script><script type="module">
-  import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.119.2/es2022/supabase-js.bundle.mjs';
+  import {createClient} from '/vendor/supabase-js-2.119.2.mjs';
   const cfg=window.TEAMS_MANAGER_STAGING_CONFIG,client=createClient(cfg.url,cfg.publishableKey);
   document.querySelector('form').onsubmit=async event=>{event.preventDefault();
   const {error}=await client.auth.signInWithPassword({email:document.querySelector('#email').value,password:document.querySelector('#password').value});
