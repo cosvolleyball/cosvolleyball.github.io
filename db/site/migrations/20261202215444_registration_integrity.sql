@@ -66,6 +66,11 @@ begin
     if previous.registration_status='cancelled' then
       raise exception 'This registration was cancelled. Submit again to register.' using errcode='VB002';
     end if;
+    if previous.player_name is distinct from btrim(p_name)
+       or previous.payment_method is distinct from p_payment_method
+       or previous.player_phone is distinct from nullif(btrim(p_phone),'') then
+      raise exception 'Your earlier registration was saved with different details. Check your confirmation email.';
+    end if;
     return jsonb_build_object('id',previous.id,'status',previous.registration_status,
       'eligibility_notice',case when previous.registration_status='waitlisted' then previous.registration_notice end);
   end if;

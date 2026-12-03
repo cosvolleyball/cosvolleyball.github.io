@@ -14,14 +14,18 @@ try {
         getSession: async () => ({data:{session:null}}),
         onAuthStateChange: () => {},
       },
-      rpc: async (name) => {
+      rpc: async (name, args) => {
         if (name === "public_open_gym_events") return {data:[{
           id:"6e4249d2-c2a6-424e-ad34-f9d2f59334ed", title:"Fixture Open Gym", venue:"Gym", status:"published",
           starts_at:"2030-01-15T00:00:00Z", ends_at:"2030-01-15T02:00:00Z",
           price_cents:500, capacity:20, spots_remaining:12,
         }]};
         if (name !== "register_for_open_gym") return {data:[]};
-        if (++window.attempts === 1) await new Promise((_, reject) => {
+        if (!args.p_request_id) throw new Error("Missing registration request ID");
+        const original = sessionStorage.getItem("fixture-committed");
+        if (original && original !== args.p_request_id) throw new Error("duplicate registration");
+        sessionStorage.setItem("fixture-committed", args.p_request_id);
+        if (!original && ++window.attempts === 1) await new Promise((_, reject) => {
           window.failRegistration = () => reject(new Error("Connection interrupted"));
         });
         return {data:{status:"registered"}};
@@ -53,10 +57,14 @@ try {
   await page.evaluate(() => window.failRegistration());
   await page.getByText("Connection interrupted",{exact:true}).waitFor();
   assert(await page.locator("#submit-signup").isEnabled());
+  await page.reload();
+  await page.locator("[data-register]").first().click();
+  await page.locator("#player-name").fill("Test Player");
+  await page.locator("#player-email").fill("player@example.invalid");
   await page.locator("#submit-signup").click();
   await page.locator("#registration-success-dialog").waitFor({state:"visible"});
-  assert.equal(await page.evaluate(() => window.attempts),2);
-  console.log("PASS registration duplicate guard, pending dialog and retry after connectivity failure");
+  assert.equal(await page.evaluate(() => window.attempts),0);
+  console.log("PASS registration duplicate guard, pending dialog and recovered receipt after lost response and reload");
 } finally {
   await browser.close();
 }

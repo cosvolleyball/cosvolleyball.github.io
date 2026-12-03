@@ -847,6 +847,19 @@ const results = [];
       }), true
     );
   });
+  await test("Paid totals retain each player's recorded fee after an event price edit", async () => {
+    await boot();
+    const values = await page.evaluate(() => {
+      const panel = document.createElement("div");
+      panel.innerHTML = testing.phase9RosterPanel({id:"gym",title:"Gym",price_cents:950}, [
+        {payment_status:"paid",payment_method:"cash",paid_amount_cents:500},
+        {payment_status:"paid",payment_method:"venmo",paid_amount_cents:700},
+        {payment_status:"refunded",payment_method:"venmo",paid_amount_cents:500},
+      ]);
+      return [...panel.querySelectorAll(".phase9-metric strong")].slice(0,3).map(e => e.textContent).join("|");
+    });
+    assert.equal(values,"$7.00|$5.00|$12.00");
+  });
   await test("Roster and finance action buttons identify their specific record", async () =>
     assert.equal(
       await page.evaluate(() => {
