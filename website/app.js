@@ -1,6 +1,6 @@
 import {
   createClient
-} from "https://esm.sh/@supabase/supabase-js@2.119.2/es2022/supabase-js.bundle.mjs";
+} from "./vendor/supabase-js-2.119.2.mjs";
 import { liveFetch } from "./connection.mjs";
 
 // Public browser configuration. Replace only the two placeholders below.
@@ -49,6 +49,7 @@ const dashboardRequested = query.get("dashboard") === "1" && !detailRequested;
 let isOrganizer = false;
 let eventLoadEpoch = 0;
 let adminRefreshEpoch = 0;
+let organizerWorkspaceVersion = 0;
 let adminEventsEpoch = 0;
 let adminAuditEpoch = 0;
 if (dashboardRequested) {
@@ -66,11 +67,6 @@ if (detailRequested) {
 }
 // The private link should not appear in search engine results.
 if (inviteToken !== null || manageToken !== null) {
-  // Avoid leaking private invitation or management tokens to external sites.
-  const referrer = document.createElement("meta");
-  referrer.name = "referrer";
-  referrer.content = "no-referrer";
-  document.head.appendChild(referrer);
   const noindex = document.createElement("meta");
   noindex.name = "robots";
   noindex.content = "noindex,nofollow";
@@ -529,6 +525,21 @@ $("player-email").addEventListener("input",updateEmailHint);
 $("player-email").addEventListener("blur",updateEmailHint);
 // Keep an interrupted request recognizable across retries and same-tab reloads.
 const pendingRegistrations = new Map();
+async function registrationStorageKey(eventId, email) {
+  const legacyKey = "cos-registration:" + eventId + ":" + email.toLowerCase();
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(legacyKey));
+  const key = "cos-registration-v2:" + Array.from(new Uint8Array(digest),
+    byte => byte.toString(16).padStart(2, "0")).join("");
+  // Preserve an interrupted Phase 2 submission through the first retry.
+  try {
+    const previous = sessionStorage.getItem(legacyKey);
+    if (previous) {
+      if (!sessionStorage.getItem(key)) sessionStorage.setItem(key, previous);
+      sessionStorage.removeItem(legacyKey);
+    }
+  } catch { /* The in-memory retry map remains available. */ }
+  return key;
+}
 function registrationRequest(key) {
   let id = pendingRegistrations.get(key);
   try { id ??= sessionStorage.getItem(key); } catch { /* Storage may be disabled. */ }
@@ -559,16 +570,16 @@ $("signup-form").addEventListener("submit",async ev=>{
   $("close-dialog").disabled = true;
   btn.textContent = "Registering…";
   $("signup-error").textContent = "";
-  const requestKey = "cos-registration:" + eventId + ":" + submittedEmail.toLowerCase();
-  let data, error;
+  const registration = {
+    p_event_id: eventId, p_name: $("player-name").value.trim(),
+    p_email: submittedEmail, p_phone: null, p_payment_method: $("payment-method").value,
+    p_invite_token: invitedEvent?.id === eventId ? validInviteToken : null
+  };
+  let data, error, requestKey;
   try {
+    requestKey = await registrationStorageKey(eventId, submittedEmail);
     ({data, error} = await supabase.rpc("register_for_open_gym", {
-      p_request_id: registrationRequest(requestKey),
-      p_event_id: eventId, p_name: $("player-name").value.trim(),
-      p_email: submittedEmail, p_phone: null,
-      p_payment_method: $("payment-method").value,
-      // The database validates the token; event IDs cannot bypass private-event access.
-      p_invite_token: invitedEvent?.id === eventId ? validInviteToken : null
+      ...registration, p_request_id: registrationRequest(requestKey)
     }));
   } catch (requestError) {
     error = requestError;
@@ -680,9 +691,13 @@ $("login-form").addEventListener("submit",async ev=>{
   $("admin-message").textContent=error?error.message:"";if(!error) await refreshAdmin();
 });
 $("signout").addEventListener("click",async()=>{
-  await supabase.auth.signOut();await refreshAdmin();
+  const {error} = await supabase.auth.signOut();
+  if (error) { notice(error.message, true); return; }
+  await refreshAdmin();
 });
-supabase?.auth.onAuthStateChange(event=>{
+supabase?.auth.onAuthStateChange((event,session)=>{
+  if (event === "SIGNED_OUT" || (currentUser && currentUser.id !== session?.user?.id)) clearOrganizerWorkspace();
+  else if (event !== "INITIAL_SESSION") ++adminRefreshEpoch;
   if (event !== "INITIAL_SESSION") setTimeout(refreshAdmin,0);
 });
 
@@ -764,6 +779,7 @@ $("phase10-action").dispatchEvent(new Event("change"));
 $("phase10-access-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (!supabase || !isOrganizer) return;
+  const version = organizerWorkspaceVersion;
   const email = $("phase10-email").value.trim();
   const action = $("phase10-action").value;
   const reason = $("phase10-reason").value.trim();
@@ -784,6 +800,7 @@ $("phase10-access-form").addEventListener("submit", async event => {
     const { error } = await supabase.rpc("volleyball_organizer_set_access", {
       p_email: email, p_action: action, p_reason: reason || null
     });
+    if (version !== organizerWorkspaceVersion) return;
     if (error) throw error;
     $("phase10-feedback").textContent = action === "restrict" ? "15-day restriction saved."
       : action === "ban" ? "Permanent ban saved." : "Access rule removed.";
@@ -792,13 +809,56 @@ $("phase10-access-form").addEventListener("submit", async event => {
     // Removing a rule may fill vacancies; refresh the event roster too.
     await loadAdminEvents();
   } catch (error) {
-    $("phase10-feedback").textContent = error.message;
+    if (version === organizerWorkspaceVersion) $("phase10-feedback").textContent = error.message;
   } finally {
     button.disabled = false;
   }
 });
 
 // ── Organizer authorization and dashboard ─────────────────────────────────
+function clearOrganizerWorkspace() {
+  ++adminRefreshEpoch;
+  ++organizerWorkspaceVersion;
+  adminExpandedEventIds.clear();
+  phase91UnpaidEventIds.clear();
+  adminPastEventsExpanded = false;
+  notice("");
+  isOrganizer = false;
+  currentUser = null;
+  $("admin-panel").hidden = true;
+  $("admin-login").hidden = false;
+  organizerLink.textContent = "Organizer Login";
+  if (!detailRequested && !dashboardRequested) {
+    ++eventLoadEpoch;
+    eventCache = [];
+    $("events").replaceChildren();
+    if ($("signup-dialog").open) $("signup-dialog").close();
+    $("signup-summary").replaceChildren();
+    void loadEvents();
+  }
+  if ($("event-editor-dialog").open) $("event-editor-dialog").close();
+  for (const id of ["login-form","event-form","finance-entry-form","finance-host-form","phase10-access-form"]) $(id).reset();
+  for (const id of ["finance-host","finance-to-host","finance-event","finance-host-feedback",
+    "finance-entry-feedback","phase10-feedback","admin-message","event-save-message"]) $(id).replaceChildren();
+  ++adminEventsEpoch; // Discard event/roster responses started before logout.
+  ++adminAuditEpoch;
+  $("phase8-event-audit-view")?.replaceChildren();
+  ++financeEpoch; // Ignore in-flight finance responses after logout.
+  ++phase10AccessEpoch; // Clear sensitive access results after logout.
+  $("phase10-access-panel").open = false;
+  $("phase10-access-list").replaceChildren();
+  $("phase10-access-history").replaceChildren();
+  financeHosts = [];
+  financeTransactions = [];
+  financeEvents = [];
+  $("finance-host-summary").replaceChildren();
+  $("finance-history").replaceChildren();
+  $("finance-stats").replaceChildren();
+  $("finance-status").textContent = "";
+  showDashboardTab("events", false);
+  $("admin-events").replaceChildren();
+  $("admin-stats").replaceChildren();
+}
 async function refreshAdmin(){
   const refreshId=++adminRefreshEpoch;
   if (!supabase) return;
@@ -807,13 +867,18 @@ async function refreshAdmin(){
       session
     }
   }
-  =await supabase.auth.getSession();
+  =await supabase.auth.getSession().catch(() => ({data:{session:null}}));
+  if (refreshId!==adminRefreshEpoch) return;
   const user=session?.user||null;
+  if (currentUser && currentUser.id !== user?.id) {
+    clearOrganizerWorkspace();
+    return refreshAdmin();
+  }
   let organizerAccess=false;
   if (user) {
     const { data:organizer, error } = await  supabase.from("organizers").select("user_id").eq("user_id",user.id).maybeSingle();
     if (error) console.error("Unable to check organizer access:",error);
-    organizerAccess=!!organizer;
+    organizerAccess=!error && !!organizer;
   }
   if (refreshId!==adminRefreshEpoch) return;
   const previousOrganizer=isOrganizer;
@@ -821,26 +886,7 @@ async function refreshAdmin(){
   isOrganizer=organizerAccess;
   $("admin-login").hidden=isOrganizer;
   $("admin-panel").hidden=!isOrganizer;
-  if (!isOrganizer){
-    ++adminEventsEpoch; // Discard event/roster responses started before logout.
-    ++adminAuditEpoch;
-    $("phase8-event-audit-view")?.replaceChildren();
-    ++financeEpoch; // Ignore in-flight finance responses after logout.
-    ++phase10AccessEpoch; // Clear sensitive access results after logout.
-    $("phase10-access-panel").open = false;
-    $("phase10-access-list").replaceChildren();
-    $("phase10-access-history").replaceChildren();
-    financeHosts = [];
-    financeTransactions = [];
-    financeEvents = [];
-    $("finance-host-summary").replaceChildren();
-    $("finance-history").replaceChildren();
-    $("finance-stats").replaceChildren();
-    $("finance-status").textContent = "";
-    showDashboardTab("events", false);
-    $("admin-events").replaceChildren();
-    $("admin-stats").replaceChildren();
-  }
+  if (!isOrganizer && previousOrganizer) clearOrganizerWorkspace();
   organizerLink.textContent = isOrganizer ? "Organizer Dashboard" : "Organizer Login";
   if (user && !isOrganizer) $("admin-message").textContent="This account does not have organizer access.";
   if (isOrganizer && dashboardRequested) {
@@ -849,7 +895,7 @@ async function refreshAdmin(){
   }
   // Keep the homepage public-only for visitors; add unlisted events only
   // after we have verified the signed-in user is an organizer.
-  if (!dashboardRequested && !detailRequested && previousOrganizer!==isOrganizer) await loadEvents();
+  if (!dashboardRequested && !detailRequested && !previousOrganizer && isOrganizer) await loadEvents();
 }
 // The organizer selects a date (initially blank), hour (6 PM by default),
 // quarter-hour minutes, and duration. The end is computed automatically.
@@ -948,6 +994,7 @@ function clearEditor(){
 $("reset-event").addEventListener("click",()=>$("event-editor-dialog").close());
 $("event-form").addEventListener("submit",async ev=>{
   ev.preventDefault();if(!supabase||!isOrganizer)return;
+  const version = organizerWorkspaceVersion;
   const id=$("edit-id").value;
   const times = calculatedEventTimes();
   if(!times){
@@ -968,6 +1015,7 @@ $("event-form").addEventListener("submit",async ev=>{
     description: $("event-description").value.trim()
   };
   const result=id?await supabase.from("events").update(payload).eq("id",id).select().single():await supabase.from("events").insert(payload).select().single();
+  if (version !== organizerWorkspaceVersion) return;
   $("event-save-message").textContent=result.error?result.error.message:"Event saved.";
   if(!result.error){
     $("event-editor-dialog").close();
@@ -1207,6 +1255,7 @@ async function loadAdminEvents(){
   if (pastSection) pastSection.addEventListener("toggle", () => {
     adminPastEventsExpanded = pastSection.open;
   });
+  const version = organizerWorkspaceVersion;
   const eventsById = new Map(ordered.map(event => [String(event.id), event]));
   $("admin-events").querySelectorAll("[data-admin-collapse-id]").forEach(card => {
     const id = card.dataset.adminCollapseId;
@@ -1233,6 +1282,7 @@ async function loadAdminEvents(){
     const { error } = await  supabase.from("events").update({
       status
     }).eq("id",b.dataset.toggle);
+    if (version !== organizerWorkspaceVersion) return;
     if(error)alert(error.message);
     if (!dashboardRequested) await loadEvents();if(validInviteToken)await loadInvitedEvent();await loadAdminEvents();
   }));
@@ -1251,6 +1301,7 @@ async function loadAdminEvents(){
     const { error } = await  supabase.from("events").update({
       status:"cancelled"
     }).eq("id",event.id);
+    if (version !== organizerWorkspaceVersion) return;
     if(error)alert(error.message);
     else notice(`Event cancelled: ${event.title}. Registration and payment records were retained.`);
     if (!dashboardRequested) await loadEvents();if(validInviteToken)await loadInvitedEvent();await loadAdminEvents();
@@ -1261,6 +1312,7 @@ async function loadAdminEvents(){
     const count=(await supabase.from("registrations").select("id",{
       count:"exact",head:true
     }).eq("event_id",event.id)).count;
+    if (version !== organizerWorkspaceVersion) return;
     const warning = [
       "Are you absolutely sure you want to permanently delete this event?",
       `${event.title}\n${dateTime(event.starts_at)}`,
@@ -1272,6 +1324,7 @@ async function loadAdminEvents(){
     const { error } = await  supabase.rpc("organizer_delete_open_gym_event",{
       p_event_id:event.id
     });
+    if (version !== organizerWorkspaceVersion) return;
     if (error) {
       alert(`Could not delete event: ${error.message}\n\nIf the function was not found, run phase2_batch1_upgrade.sql in Supabase first.`);b.disabled=false;return;
     }
@@ -1569,6 +1622,7 @@ function renderFinances() {
 $("finance-host-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (!supabase || !isOrganizer) return;
+  const version = organizerWorkspaceVersion;
   const input = $("finance-new-host");
   const name = input.value.trim();
   if (!name) return;
@@ -1577,17 +1631,20 @@ $("finance-host-form").addEventListener("submit", async event => {
   $("finance-host-feedback").textContent = "Saving…";
   try {
     const { error } = await supabase.from("finance_hosts").insert({ name });
+    if (version !== organizerWorkspaceVersion) return;
     if (error) throw error;
     input.value = "";
     await loadFinance();
+    if (version !== organizerWorkspaceVersion) return;
     $("finance-host-feedback").textContent = `Host added: ${name}`;
-  } catch (error) { $("finance-host-feedback").textContent = error.message; }
+  } catch (error) { if (version === organizerWorkspaceVersion) $("finance-host-feedback").textContent = error.message; }
   finally { button.disabled = false; }
 });
 
 $("finance-entry-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (!supabase || !isOrganizer) return;
+  const version = organizerWorkspaceVersion;
   const kind = $("finance-kind").value;
   const from = $("finance-host").value;
   const to = $("finance-to-host").value;
@@ -1615,13 +1672,14 @@ $("finance-entry-form").addEventListener("submit", async event => {
   $("finance-entry-feedback").textContent = "Saving…";
   try {
     const { error } = await supabase.from("finance_transactions").insert(entry);
+    if (version !== organizerWorkspaceVersion) return;
     if (error) throw error;
     $("finance-amount").value = "";
     $("finance-note").value = "";
     $("finance-event").value = "";
     await loadFinance();
-    $("finance-entry-feedback").textContent = "Transaction saved.";
-  } catch (error) { $("finance-entry-feedback").textContent = error.message; }
+    if (version === organizerWorkspaceVersion) $("finance-entry-feedback").textContent = "Transaction saved.";
+  } catch (error) { if (version === organizerWorkspaceVersion) $("finance-entry-feedback").textContent = error.message; }
   finally { button.disabled = false; }
 });
 

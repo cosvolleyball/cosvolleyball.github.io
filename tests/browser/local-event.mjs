@@ -16,7 +16,7 @@ try {
     page.setDefaultTimeout(25000);
     page.on('dialog', dialog => dialog.accept());
     page.on('pageerror', error => problems.push(error.message));
-    // The manager loads its pinned SDK from esm.sh. Every database request
+    // The manager loads its pinned SDK locally. Every database request
     // must go to this run's local instance.
     await page.route(/https?:\/\/[^/]+\.supabase\.co\//, async route => {
       problems.push('Unexpected hosted database request');

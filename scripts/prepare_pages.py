@@ -13,7 +13,7 @@ if not re.fullmatch(r"[0-9a-f]{7,40}", args.revision):
 
 source = Path(__file__).resolve().parents[1] / "website"
 shutil.copytree(source, args.output)
-# Keep document URLs, external SDK imports, and private query links intact.
+# Keep document URLs, private query links intact.
 html_asset = re.compile(r'((?:href|src)="[\w./-]+\.(?:css|m?js))"')
 module_import = re.compile(r'(from "\.{1,2}/[\w./-]+\.mjs)"')
 for pattern, files in [(html_asset, "*.html"), (module_import, "*.mjs"), (module_import, "*.js")]:

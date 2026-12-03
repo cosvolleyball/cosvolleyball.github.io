@@ -5,9 +5,8 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {chromium, webkit} from 'playwright';
 
-const [cosRoot, tournamentRoot, sdkFile] = process.argv.slice(2);
-if (!sdkFile) throw new Error('Usage: node pwa.mjs COS_WEBSITE_DIR TOURNAMENT_DIST_DIR COS_SDK_BUNDLE_FILE');
-const sdk = await readFile(sdkFile);
+const [cosRoot, tournamentRoot] = process.argv.slice(2);
+if (!tournamentRoot) throw new Error('Usage: node pwa.mjs COS_WEBSITE_DIR TOURNAMENT_DIST_DIR');
 const prefix = '/tournament_builder/';
 const types = {'.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.mjs':'text/javascript',
   '.webmanifest':'application/manifest+json', '.svg':'image/svg+xml', '.png':'image/png', '.woff2':'font/woff2'};
@@ -73,8 +72,6 @@ async function run(browser, engine, width) {
   await context.route('**/*', route => {
     const req = route.request(), url = new URL(req.url());
     if (url.origin===origin) return route.continue();
-    if (url.hostname==='esm.sh' && url.pathname.endsWith('/supabase-js.bundle.mjs'))
-      return route.fulfill({contentType:'text/javascript',body:sdk});
     if (!url.hostname.endsWith('.supabase.co')) return route.abort();
     const name = url.pathname.split('/').pop();
     let json = [];
@@ -120,19 +117,27 @@ async function run(browser, engine, width) {
     await page.locator('#alpha-email').fill(user.email);
     await page.locator('#alpha-password').fill('fixture-password');
     await page.getByRole('dialog').locator('button[type=submit]').click();
+    const cosTab = await context.newPage();
+    await cosTab.goto(origin+'/?dashboard=1');
+    await cosTab.locator('#admin-login').waitFor({state:'visible'});
+    await cosTab.locator('#admin-email').fill(user.email);
+    await cosTab.locator('#admin-password').fill('fixture-password');
+    await cosTab.locator('#login-form button[type=submit]').click();
+    await cosTab.locator('#admin-panel').waitFor({state:'visible'});
+    assert.equal(await cosTab.evaluate(() => Object.keys(localStorage).filter(k => /^sb-.+-auth-token$/.test(k)).length), 2);
     await page.locator('button[title="Sign out"]').click();
+    await cosTab.reload();
+    await cosTab.locator('#admin-panel').waitFor({state:'visible'});
+    await cosTab.close();
     await page.locator('.topbar-actions').getByRole('button',{name:'Organizer sign in'}).waitFor();
     await back.click();
     assert.equal(page.url(),origin+'/');
     await checkConnection(page,context);
     await page.locator('#organizer-link').click();
-    await page.locator('#admin-email').fill(user.email);
-    await page.locator('#admin-password').fill('fixture-password');
-    await page.locator('#login-form button[type=submit]').click();
     await page.locator('#admin-panel').waitFor({state:'visible'});
     await page.locator('#signout').click();
     await page.locator('#admin-panel').waitFor({state:'hidden'});
-    assert.deepEqual(auth,['token','logout','token','logout']);
+    assert.deepEqual(auth,['token','token','logout','logout']);
     await page.goto(origin+'/teams/');
     await checkConnection(page,context);
     await checkManifest(page,'/');
@@ -147,8 +152,9 @@ async function run(browser, engine, width) {
 }
 try {
   for (const [engine,type] of Object.entries({chromium,webkit})) {
+    if (process.env.TM_BROWSER && process.env.TM_BROWSER !== engine) continue;
     const browser=await type.launch();
-    try {for (const width of [320,390,1280]) await run(browser,engine,width);}
+    try {for (const width of (process.env.TM_WIDTH ? [Number(process.env.TM_WIDTH)] : [320,390,1280])) await run(browser,engine,width);}
     finally {await browser.close();}
   }
 } finally {server.close();}

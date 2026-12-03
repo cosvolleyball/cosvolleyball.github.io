@@ -34,7 +34,7 @@ try {
   });
   await page.route("**/*", async route => {
     const url = new URL(route.request().url());
-    if (url.hostname === "esm.sh") return route.fulfill({
+    if (url.hostname === "qa.local" && url.pathname === "/vendor/supabase-js-2.119.2.mjs") return route.fulfill({
       contentType:"text/javascript", body:"export const createClient = () => window.client;",
     });
     if (url.hostname !== "qa.local") return route.abort();
@@ -46,11 +46,15 @@ try {
   await page.locator("[data-register]").first().click();
   await page.locator("#player-name").fill("Test Player");
   await page.locator("#player-email").fill("player@example.invalid");
+  const oldKey = "cos-registration:6e4249d2-c2a6-424e-ad34-f9d2f59334ed:player@example.invalid";
+  await page.evaluate(key => sessionStorage.setItem(key, "6a647b7e-761b-490a-8b81-b04865634aaa"), oldKey);
   await page.locator("#signup-form").evaluate(form => {
     form.requestSubmit();
     form.requestSubmit();
   });
   await page.waitForFunction(() => window.attempts === 1);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("fixture-committed")), "6a647b7e-761b-490a-8b81-b04865634aaa");
+  assert.equal(await page.evaluate(() => Object.keys(sessionStorage).some(key => key.includes("@"))), false);
   assert(await page.locator("#submit-signup").isDisabled());
   await page.keyboard.press("Escape");
   assert(await page.locator("#signup-dialog").isVisible());

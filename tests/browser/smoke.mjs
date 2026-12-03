@@ -159,7 +159,7 @@ async function openPage({snapshot,organizer=false,width=1280,height=850,
       }
     };
   },{snapshot,organizer,roster});
-  await page.route("https://esm.sh/**",route=>route.fulfill({
+  await page.route("**/vendor/supabase-js-2.119.2.mjs*",route=>route.fulfill({
     status:200,contentType:"text/javascript",
     headers:{"access-control-allow-origin":"*"},
     body:fakeModule

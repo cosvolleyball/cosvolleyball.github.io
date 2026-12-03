@@ -48,7 +48,7 @@ await page.route("**/*",async route=>{
     reads.push(method);
     return route.fulfill({status:fail?503:200,json:method==="tm_public_snapshot"?state:subs[req.postDataJSON().p_game_id]||[]});
   }
-  if(u.origin==="https://esm.sh") return route.fulfill({contentType:"text/javascript",
+  if(u.origin===site && u.pathname==="/vendor/supabase-js-2.119.2.mjs") return route.fulfill({contentType:"text/javascript",
     body:'export function createClient(url,key,options){ if(options.auth.persistSession || options.auth.detectSessionInUrl) throw Error("Persistent session");return {channel(){return {on(t,f,fn){window.broadcast=fn;return this},subscribe(){return this}}},removeChannel(){}}}'});
   assert.equal(u.origin,site);
   if(req.isNavigationRequest()) docs++;
