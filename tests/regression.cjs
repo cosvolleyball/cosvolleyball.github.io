@@ -783,10 +783,11 @@ const results = [];
       if (byId("submit-signup").disabled || byId("close-dialog").disabled ||
           byId("signup-error").textContent !== "Connection interrupted") return false;
       byId("signup-dialog").close = () => {};
-      byId("registration-success-dialog").showModal = () => {};
+      const completed = Promise.withResolvers();
+      byId("registration-success-dialog").showModal = () => completed.resolve();
       submit();
       byId("player-email").value = "changed@example.com";
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await completed.promise;
       return attempts === 2 && byId("registration-success-email").textContent === "first@example.com";
     }), true);
   });
@@ -795,12 +796,13 @@ const results = [];
     assert.equal(await page.evaluate(async () => {
       const byId = id => document.getElementById(id);
       const dialog = byId("registration-ban-dialog");
-      dialog.showModal = function () { this.open = true; };
       byId("player-email").value = "player@example.com";
       for (const details of ["<b>Missed sessions</b>", "  "]) {
+        const shown = Promise.withResolvers();
+        dialog.showModal = function () { this.open = true; shown.resolve(); };
         window.reply.register_for_open_gym = {error: {code: "VB001", details}};
         byId("signup-form").dispatchEvent(new Event("submit", {cancelable: true}));
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await shown.promise;
         const reason = byId("registration-ban-reason");
         if (!dialog.open || document.activeElement.id !== "registration-ban-title" ||
             reason.hidden !== !details.trim() || reason.children.length ||
@@ -943,7 +945,11 @@ const results = [];
         window.reply.register_for_open_gym={data:{status:"registered"},error:null};
         document.getElementById("signup-dialog").showModal = function(){this.open=true;};
         document.getElementById("signup-dialog").close = function(){this.open=false;};
-        document.getElementById("registration-success-dialog").showModal = function(){this.open=true;};
+        const successShown = Promise.withResolvers();
+        document.getElementById("registration-success-dialog").showModal = function(){
+          this.open=true;
+          successShown.resolve();
+        };
         await testing.loadEvents();
         testing.openSignup(event.id);
         if(document.activeElement.id!=="player-name") return false;
@@ -952,7 +958,7 @@ const results = [];
         document.getElementById("signup-form").dispatchEvent(
           new Event("submit",{bubbles:true,cancelable:true})
         );
-        await new Promise(resolve=>setTimeout(resolve,20));
+        await successShown.promise;
         return document.activeElement.id==="registration-success-title";
       }), true
     );
