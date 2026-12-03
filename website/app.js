@@ -1,7 +1,7 @@
 import {
   createClient
 } from "./vendor/supabase-js-2.119.2.mjs";
-import { liveFetch } from "./connection.mjs";
+import { liveFetch, readPages } from "./connection.mjs";
 
 // Public browser configuration. Replace only the two placeholders below.
 // These values are safe to expose to a browser: Supabase Row Level Security
@@ -23,8 +23,13 @@ const esc = (s="") => String(s).replace(/[&<>"']/g, c => ({
 const money = cents => new Intl.NumberFormat("en-US",{
   style:"currency",currency:"USD"
 }).format(cents/100);
+const eventZone = "America/Denver";
+const eventClock = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: eventZone, year:"numeric", month:"2-digit", day:"2-digit",
+  hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23"
+});
 const dateTime = s => new Date(s).toLocaleString("en-US",{
-  weekday:"short",month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"
+  timeZone:eventZone,weekday:"short",month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"
 });
 let eventCache = [];
 let currentUser = null;
@@ -73,14 +78,14 @@ if (inviteToken !== null || manageToken !== null) {
   document.head.appendChild(noindex);
 }
 const dateLabel = value => new Date(value).toLocaleDateString("en-US", {
-  weekday:"long",month:"long",day:"numeric",year:"numeric"
+  timeZone:eventZone,weekday:"long",month:"long",day:"numeric",year:"numeric"
 });
 const timeLabel = value => new Date(value).toLocaleTimeString("en-US", {
-  hour:"numeric",minute:"2-digit"
+  timeZone:eventZone,hour:"numeric",minute:"2-digit",timeZoneName:"short"
 });
 const eventTimeRange = event => {
   const first = new Date(event.starts_at), last = new Date(event.ends_at);
-  return first.toDateString() === last.toDateString()
+  return toLocal(first).slice(0,10) === toLocal(last).slice(0,10)
   ? `${timeLabel(event.starts_at)} – ${timeLabel(event.ends_at)}`
   : `${timeLabel(event.starts_at)} – ${dateLabel(event.ends_at)}, ${timeLabel(event.ends_at)}`;
 };
@@ -116,24 +121,28 @@ async function loadEvents() {
   // fetched separately through existing authenticated RLS policies.
   let privateEvents=[];
   if (isOrganizer && !detailRequested) {
-    const { data:privateRows, error:privateError } = await  supabase.from("events")
-    .select("id,title,venue,starts_at,ends_at,price_cents,capacity,description,host_name,payment_instructions,visibility,invite_token")
-    .eq("status","published").eq("visibility","private")
-    .gt("ends_at",new Date().toISOString()).order("starts_at",{
-      ascending:true
-    });
-    if (privateError) console.error("Could not load organizer-only events:",privateError);
-    else if (privateRows?.length) {
-      const ids=privateRows.map(e=>e.id);
-      const { data:registrations, error:regError } = await  supabase.from("registrations")
-      .select("event_id,registration_status").in("event_id",ids);
-      if (regError) console.error("Could not load organizer-only event capacities:",regError);
-      privateEvents=privateRows.map(e=>{
-        const members=(registrations||[]).filter(r=>r.event_id===e.id);
-        return {
-          ...e,spots_remaining:Math.max(0,e.capacity-members.filter(r=>r.registration_status==="registered").length),waitlist_count:members.filter(r=>r.registration_status==="waitlisted").length
-        };
-      });
+    const current = () => isOrganizer && loadId === eventLoadEpoch;
+    try {
+      const privateRows = await readPages((start,end) => supabase.from("events")
+        .select("id,title,venue,starts_at,ends_at,price_cents,capacity,description,host_name,payment_instructions,visibility,invite_token")
+        .eq("status","published").eq("visibility","private").gt("ends_at",new Date().toISOString())
+        .order("starts_at").order("id").range(start,end), current);
+      const counts = new Map(privateRows.map(e => [e.id, {registered:0,waitlisted:0}]));
+      for (let i = 0; current() && i < privateRows.length; i += 40) {
+        const ids = privateRows.slice(i,i+40).map(e=>e.id);
+        const rows = await readPages((start,end) => supabase.from("registrations")
+          .select("event_id,registration_status").in("event_id",ids)
+          .in("registration_status",["registered","waitlisted"]).order("id").range(start,end), current);
+        for (const {event_id, registration_status} of rows) {
+          const eventCounts = counts.get(event_id);
+          if (eventCounts && registration_status in eventCounts) eventCounts[registration_status]++;
+        }
+      }
+      privateEvents = privateRows.map(e => ({
+        ...e, spots_remaining:Math.max(0,e.capacity-counts.get(e.id).registered), waitlist_count:counts.get(e.id).waitlisted
+      }));
+    } catch (error) {
+      console.error("Could not load organizer-only events:",error);
     }
   }
   if (loadId!==eventLoadEpoch) return;
@@ -173,12 +182,12 @@ function eventCard(e) {
   const full = remaining === 0;
   const start = new Date(e.starts_at);
   const day = start.toLocaleDateString("en-US", {
-    weekday:"short"
+    timeZone:eventZone,weekday:"short"
   }).toUpperCase();
   const month = start.toLocaleDateString("en-US", {
-    month:"short"
+    timeZone:eventZone,month:"short"
   }).toUpperCase();
-  const date = start.getDate();
+  const date = Number(toLocal(start).slice(8,10));
   const privateEvent=e.visibility === "private";
   const url = privateEvent && e.invite_token ? inviteUrl(e.invite_token) : publicEventUrl(e.id);
   const desc = e.description ? `<p class="event-row-description">${esc(e.description)}</p>` : "";
@@ -916,12 +925,19 @@ function calculatedEventTimes() {
   const minutes = selectedDurationMinutes();
   if (!Number.isInteger(hour) || hour < 0 || hour > 23 ||
   ![0,15,30,45].includes(quarter) || minutes === null) return null;
-  // A local wall-clock start; uses the browser's timezone just as the old editor did.
-  const start = new Date(`${date}T${String(hour).padStart(2,"0")}:${String(quarter).padStart(2,"0")}:00`);
-  if (Number.isNaN(start.getTime())) return null;
-  // Prevent a nonexistent local time (e.g., in the spring DST transition).
-  if (start.getHours() !== hour || start.getMinutes() !== quarter ||
-  `${start.getFullYear()}-${String(start.getMonth()+1).padStart(2,"0")}-${String(start.getDate()).padStart(2,"0")}` !== date) return null;
+  const local = `${date}T${String(hour).padStart(2,"0")}:${String(quarter).padStart(2,"0")}`;
+  const utcClock = Date.parse(local + ":00Z");
+  if (!Number.isFinite(utcClock)) return null;
+  // Sample both sides of the date so gaps and repeated hours use the Denver rules.
+  const offsets = [-86_400_000, 86_400_000].map(delta => {
+    const sample = utcClock + delta;
+    return Date.parse(toLocal(sample) + "Z") - sample;
+  });
+  const candidates = offsets.map(offset => utcClock - offset)
+    .filter(instant => toLocal(instant).slice(0,16) === local).sort((a,b)=>a-b);
+  const existing = Date.parse($("event-date").dataset.originalStart);
+  const start = new Date(candidates.includes(existing) ? existing : candidates[0]);
+  if (!Number.isFinite(start.getTime())) return null;
   return {
     start, end: new Date(start.getTime() + minutes * 60_000)
   };
@@ -934,7 +950,7 @@ function updateEventEndPreview() {
   const times = calculatedEventTimes();
   $("event-end-preview").textContent = times
   ? times.end.toLocaleString("en-US", {
-    weekday:"short",month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"
+    timeZone:eventZone,weekday:"short",month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"
   })
   : $("event-date").value ? "Choose a valid start time and duration" : "Choose an event date";
 }
@@ -976,6 +992,7 @@ $("event-editor-dialog").addEventListener("click",event=>{
 function clearEditor(){
   $("event-form").reset();
   $("event-date").value="";
+  delete $("event-date").dataset.originalStart;
   $("event-hour").value="18";
   $("event-minute").value="00";
   $("edit-id").value="";
@@ -1143,15 +1160,16 @@ async function loadAdminEvents(){
   void loadPhase8EventAudit();
   // Phase 9.1: upcoming/past event sections, for all event statuses and filters.
   // An event becomes past after its scheduled end (not at its start).
-  const { data:events, error } = await  supabase.from("events").select("*").order("starts_at",{
-    ascending:true
-  });
-  if (!stillCurrent()) return;
-  if (error) {
-    $("admin-events").textContent=error.message;
+  let all;
+  try {
+    all = await readPages((start,end) => supabase.from("events")
+      .select("id,title,venue,starts_at,ends_at,price_cents,capacity,description,host_name,payment_instructions,status,visibility,invite_token")
+      .order("starts_at").order("id").range(start,end), stillCurrent);
+  } catch (error) {
+    if (stillCurrent()) $("admin-events").textContent=error.message;
     return;
   }
-  const all=events||[];
+  if (!stillCurrent()) return;
   const countStatus=status=>all.filter(e=>e.status===status).length;
   $("admin-stats").innerHTML = `
     <div class="admin-stat">
@@ -1383,6 +1401,7 @@ function editEvent(e){
   $("event-title").value=e.title;
   $("event-venue").value=e.venue;
   const localStart=toLocal(e.starts_at);
+  $("event-date").dataset.originalStart = e.starts_at;
   $("event-date").value=localStart.slice(0,10);
   $("event-hour").value=localStart.slice(11,13);
   // Legacy events with non-quarter-hour starts are rounded to the nearest 15
@@ -1411,9 +1430,10 @@ function editEvent(e){
 
 }
 
-function toLocal(s){
-  const d=new Date(s);
-  return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+function toLocal(value) {
+  const parts = Object.fromEntries(eventClock.formatToParts(new Date(value))
+    .filter(part => part.type !== "literal").map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
 }
 // ── Phase 6: organizer-only community finances ────────────────────────────
 // Ledger hosts are display names, not login accounts. Supabase RLS is the
@@ -1471,8 +1491,7 @@ $("finance-kind").addEventListener("change", financeTypeChanged);
 financeTypeChanged();
 
 function financeLocalToday() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return toLocal(Date.now()).slice(0,10);
 }
 $("finance-date").value = financeLocalToday();
 
@@ -1489,26 +1508,16 @@ function populateFinanceChoices() {
   const previousEvent = events.value;
   events.replaceChildren(new Option("Not linked to an event", ""));
   for (const event of financeEvents) {
-    events.add(new Option(`${new Date(event.starts_at).toLocaleDateString()} · ${event.title}`, event.id));
+    events.add(new Option(`${new Date(event.starts_at).toLocaleDateString("en-US", {timeZone:eventZone})} · ${event.title}`, event.id));
   }
   events.value = financeEvents.some(e => e.id === previousEvent) ? previousEvent : "";
 }
 
 // Fetch all pages, rather than silently omitting older rows from balances.
 async function fetchAllFinanceTransactions() {
-  const rows = [];
-  const pageSize = 500;
-  for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await supabase.from("finance_transactions")
-      .select("*")
-      .order("occurred_on", { ascending: false })
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .range(offset, offset + pageSize - 1);
-    if (error) throw error;
-    rows.push(...(data || []));
-    if (!data || data.length < pageSize) return rows;
-  }
+  return readPages((start,end) => supabase.from("finance_transactions")
+    .select("*").order("occurred_on", {ascending:false}).order("created_at", {ascending:false})
+    .order("id", {ascending:false}).range(start,end));
 }
 
 async function loadFinance() {
@@ -1516,17 +1525,17 @@ async function loadFinance() {
   const epoch = ++financeEpoch;
   $("finance-status").textContent = "Loading finance records…";
   try {
-    const [hostsResult, transactions, eventsResult] = await Promise.all([
-      supabase.from("finance_hosts").select("id,name").order("name"),
+    const current = () => epoch === financeEpoch && isOrganizer;
+    const [hosts, transactions, events] = await Promise.all([
+      readPages((start,end) => supabase.from("finance_hosts").select("id,name").order("name").order("id").range(start,end), current),
       fetchAllFinanceTransactions(),
-      supabase.from("events").select("id,title,starts_at").order("starts_at", { ascending: false }).limit(500)
+      readPages((start,end) => supabase.from("events").select("id,title,starts_at")
+        .order("starts_at", {ascending:false}).order("id").range(start,end), current)
     ]);
-    if (hostsResult.error) throw hostsResult.error;
-    if (eventsResult.error) throw eventsResult.error;
-    if (epoch !== financeEpoch || !isOrganizer) return;
-    financeHosts = hostsResult.data || [];
+    if (!current()) return;
+    financeHosts = hosts;
     financeTransactions = transactions;
-    financeEvents = eventsResult.data || [];
+    financeEvents = events;
     populateFinanceChoices();
     renderFinances();
     $("finance-status").textContent = `Showing ${transactions.length} recorded transaction${transactions.length === 1 ? "" : "s"}.`;
@@ -1664,7 +1673,7 @@ $("finance-entry-form").addEventListener("submit", async event => {
     host_id: from,
     to_host_id: kind === "transfer" ? to : null,
     event_id: eventId || null,
-    event_label: eventRecord ? `${eventRecord.title} (${new Date(eventRecord.starts_at).toLocaleDateString()})`.slice(0, 200) : null,
+    event_label: eventRecord ? `${eventRecord.title} (${new Date(eventRecord.starts_at).toLocaleDateString("en-US", {timeZone:eventZone})})`.slice(0, 200) : null,
     note: $("finance-note").value.trim()
   };
   const button = $("finance-save");
@@ -1727,13 +1736,19 @@ async function loadPhase8EventAudit() {
       <tbody>${descriptions}</tbody></table></div>`;
 }
 
+function loadPublicRoute() {
+  if (dashboardRequested) return;
+  if (inviteToken === null && manageToken === null) void loadEvents();
+  if (inviteToken !== null) void loadInvitedEvent();
+  if (manageToken !== null) void loadManageRegistration();
+}
+
 if(!configured){
   unavailable();
   $("admin-message").textContent="Setup required: add the Supabase URL and anon key in app.js.";
 }
 else {
-  if (!dashboardRequested && inviteToken === null && manageToken === null) loadEvents();
-  if (inviteToken !== null) loadInvitedEvent();
-  if (manageToken !== null) loadManageRegistration();
+  loadPublicRoute();
+  window.addEventListener("online", loadPublicRoute);
   refreshAdmin();
 }

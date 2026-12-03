@@ -1,5 +1,5 @@
 // Run: cd tests && npm ci && npm test
-process.env.TZ = "America/Denver";
+process.env.TZ ??= "America/Denver";
 // Executes real application JavaScript against the real HTML in JSDOM with an isolated fake backend; never contacts Supabase.
 const { JSDOM } = require("jsdom");
 const fs = require("node:fs");
@@ -7,7 +7,7 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const root = path.resolve(__dirname, "../website");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
-const connection = fs.readFileSync(path.join(root, "connection.mjs"), "utf8").replace("export async", "async");
+const connection = fs.readFileSync(path.join(root, "connection.mjs"), "utf8").replace(/^export /gm, "");
 const results = [];
 (async () => {
   let dom,
@@ -79,7 +79,7 @@ const results = [];
     Object.defineProperty(dom.window.crypto, "subtle", {value: require("node:crypto").webcrypto.subtle});
     dom.window.eval("(" + mockInit.toString() + ")()");
     dom.window.eval(
-      app.replace('import { liveFetch } from "./connection.mjs";', connection).replace(
+      app.replace('import { liveFetch, readPages } from "./connection.mjs";', connection).replace(
         /^import[\s\S]*?;\n/,
         "const createClient=()=>window.fakeSupabase;\n",
       ) +
@@ -96,6 +96,37 @@ const results = [];
     }
   }
   await boot();
+  await test("Event cards and editor use Denver dates and handle DST gaps and repeated hours", async () => {
+    await boot("?dashboard=1");
+    assert.equal(await page.evaluate(() => {
+      const event = {id:"dst", title:"Test", venue:"Gym", starts_at:"2026-11-01T08:15:00Z",
+        ends_at:"2026-11-01T10:15:00Z", price_cents:500, capacity:20};
+      const date = document.getElementById("event-date");
+      testing.editEvent(event);
+      if (date.value !== "2026-11-01" ||
+          testing.calculatedEventTimes()?.start.getTime() !== Date.parse(event.starts_at)) return false;
+      delete date.dataset.originalStart;
+      if (testing.calculatedEventTimes()?.start.toISOString() !== "2026-11-01T07:15:00.000Z") return false;
+      date.value = "2026-03-08";
+      document.getElementById("event-hour").value = "02";
+      if (testing.calculatedEventTimes() !== null) return false;
+      const card = testing.eventCard({...event,starts_at:"2026-07-09T01:00:00Z",ends_at:"2026-07-09T03:00:00Z"});
+      return card.includes("Wednesday, July 8") && card.includes("7:00 PM MDT") && card.includes("9:00 PM MDT");
+    }), true);
+  });
+  await test("Finance event choices include the oldest rows past the API page limit", async () => {
+    await boot("?dashboard=1");
+    assert.equal(await page.evaluate(async () => {
+      testing.setOrganizer(true);
+      const rows = Array.from({length:1001}, (_,i) => ({id:"event-"+i,title:"Event "+i,starts_at:"2030-01-01T00:00:00Z"}));
+      window.queryHandler = q => {
+        const range = q.ops.find(op=>op[0]==="range");
+        return {data:q.table==="events" && range ? rows.slice(range[1],range[2]+1) : []};
+      };
+      await testing.loadFinance();
+      return document.getElementById("finance-event").options.length === 1002;
+    }), true);
+  });
   await test("Dashboard batches roster pages and builds controls when an event opens", async () => {
     await boot("?dashboard=1");
     const result = await page.evaluate(async () => {
@@ -752,10 +783,11 @@ const results = [];
       if (byId("submit-signup").disabled || byId("close-dialog").disabled ||
           byId("signup-error").textContent !== "Connection interrupted") return false;
       byId("signup-dialog").close = () => {};
-      byId("registration-success-dialog").showModal = () => {};
+      const completed = Promise.withResolvers();
+      byId("registration-success-dialog").showModal = () => completed.resolve();
       submit();
       byId("player-email").value = "changed@example.com";
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await completed.promise;
       return attempts === 2 && byId("registration-success-email").textContent === "first@example.com";
     }), true);
   });
@@ -764,12 +796,13 @@ const results = [];
     assert.equal(await page.evaluate(async () => {
       const byId = id => document.getElementById(id);
       const dialog = byId("registration-ban-dialog");
-      dialog.showModal = function () { this.open = true; };
       byId("player-email").value = "player@example.com";
       for (const details of ["<b>Missed sessions</b>", "  "]) {
+        const shown = Promise.withResolvers();
+        dialog.showModal = function () { this.open = true; shown.resolve(); };
         window.reply.register_for_open_gym = {error: {code: "VB001", details}};
         byId("signup-form").dispatchEvent(new Event("submit", {cancelable: true}));
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await shown.promise;
         const reason = byId("registration-ban-reason");
         if (!dialog.open || document.activeElement.id !== "registration-ban-title" ||
             reason.hidden !== !details.trim() || reason.children.length ||
@@ -912,7 +945,11 @@ const results = [];
         window.reply.register_for_open_gym={data:{status:"registered"},error:null};
         document.getElementById("signup-dialog").showModal = function(){this.open=true;};
         document.getElementById("signup-dialog").close = function(){this.open=false;};
-        document.getElementById("registration-success-dialog").showModal = function(){this.open=true;};
+        const successShown = Promise.withResolvers();
+        document.getElementById("registration-success-dialog").showModal = function(){
+          this.open=true;
+          successShown.resolve();
+        };
         await testing.loadEvents();
         testing.openSignup(event.id);
         if(document.activeElement.id!=="player-name") return false;
@@ -921,7 +958,7 @@ const results = [];
         document.getElementById("signup-form").dispatchEvent(
           new Event("submit",{bubbles:true,cancelable:true})
         );
-        await new Promise(resolve=>setTimeout(resolve,20));
+        await successShown.promise;
         return document.activeElement.id==="registration-success-title";
       }), true
     );

@@ -14,25 +14,36 @@ export const selectedConfig = productionHost
   : window.TEAMS_MANAGER_STAGING_CONFIG;
 
 // A broadcast only invalidates the view. Each consumer reads through its authorized RPC.
-export function watchPublicChanges(client, refresh) {
-  let timer, channel, lastSignal = 0;
+export function watchPublicChanges(client, refresh, {livePollMs=8000}={}) {
+  let timer, channel, poll, lastSignal = 0, stopped = false;
+  const refreshVisible = () => { if (!document.hidden && navigator.onLine) refresh(); };
+  function schedulePoll(ms) {
+    clearInterval(poll);
+    if (!stopped) poll = setInterval(refreshVisible, ms);
+  }
+  schedulePoll(8000);
   function signal() {
     if (document.hidden || timer) return;
     timer = setTimeout(() => {
       timer = null;
       lastSignal = Date.now();
-      if (!document.hidden) refresh();
+      refreshVisible();
     }, Math.max(200, 1200 - (Date.now() - lastSignal)));
   }
   try {
     channel = client?.channel("teams-manager:public", {config:{private:false}})
       .on("broadcast", {event:"changed"}, signal)
-      .subscribe(status => { if (status === "SUBSCRIBED") signal(); });
+      .subscribe(status => {
+        if (stopped) return;
+        const online = status === "SUBSCRIBED";
+        if (online) signal();
+        schedulePoll(online ? livePollMs : 8000);
+      });
   } catch (error) {
     console.warn("Teams Manager live connection unavailable; polling remains enabled", error);
   }
-  const poll = setInterval(() => { if (!document.hidden) refresh(); }, 8000);
   return () => {
+    stopped = true;
     clearInterval(poll);
     clearTimeout(timer);
     if (channel) void client.removeChannel(channel);

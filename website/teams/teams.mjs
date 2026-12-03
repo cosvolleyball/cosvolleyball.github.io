@@ -1,5 +1,5 @@
 import { createClient } from "../vendor/supabase-js-2.119.2.mjs";
-import { liveFetch } from "../connection.mjs";
+import { liveFetch, readPages } from "../connection.mjs";
 import { generateBalancedTeams, scoreBalancedDraft, suggestSharedRolePairs } from "./balancing.mjs";
 import { rotationOptions } from "./rotation-options.mjs";
 import { normalizedGender, normalizedPosition, positionChoices } from "./profile-options.mjs";
@@ -630,7 +630,7 @@ function renderEventPicker() {
   const selected=select.value;
   select.innerHTML = '<option value="">Choose event…</option>'+
     state.events.map(e=>`<option value="${escapeHtml(e.id)}">
-      ${escapeHtml(e.title)} · ${new Date(e.starts_at).toLocaleDateString()} ${e.visibility==="private"?"(private)":""}
+      ${escapeHtml(e.title)} · ${new Date(e.starts_at).toLocaleDateString("en-US", {timeZone:"America/Denver"})} ${e.visibility==="private"?"(private)":""}
     </option>`).join("");
   if(state.events.some(e=>e.id===selected))select.value=selected;
   constrainFormat();
@@ -1024,14 +1024,22 @@ async function checkOrganizer() {
     if(roleError || !row){clearOrganizer(Boolean(roleError));return;}
     state.retryOrganizerCheck=false;
     if(state.isOrganizer && state.organizerUserId===data.user.id)return;
-    const {data:events,error:eventError}=await supabase.from("events")
-      .select("id,title,starts_at,status,visibility")
-      .eq("status","published").order("starts_at",{ascending:false});
-    if(!current())return;
-    if(eventError){clearOrganizer(true);feedback("Unable to load organizer events.",true);return;}
+    let events;
+    try {
+      events = await readPages((start,end) => supabase.from("events")
+        .select("id,title,starts_at,status,visibility").eq("status","published")
+        .order("starts_at",{ascending:false}).order("id").range(start,end), current);
+    } catch {
+      if (current()) {
+        clearOrganizer(true);
+        feedback("Unable to load organizer events.",true);
+      }
+      return;
+    }
+    if (!current()) return;
     state.isOrganizer=true;
     state.organizerUserId=data.user.id;
-    state.events=events||[];
+    state.events=events;
     showOrganizerAccess(true);
     renderEventPicker();
     if(state.snapshot)renderPublic();

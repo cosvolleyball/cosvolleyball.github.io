@@ -26,5 +26,6 @@ psql -X -v ON_ERROR_STOP=1 -1 -f db/release/suspend_access.sql >/dev/null
 psql -X -v ON_ERROR_STOP=1 -1 -f db/release/restore_access.sql >/dev/null
 psql -X -v ON_ERROR_STOP=1 -f db/tests/security_matrix.sql >/dev/null
 psql -X -v ON_ERROR_STOP=1 -f db/tests/team_game_participation.sql >/dev/null
+psql -X -v ON_ERROR_STOP=1 -f db/tests/gym_display_rotation_number.sql >/dev/null
 [[ "$(psql -X -At -c "$fingerprint")" == "$before" ]]
 echo 'PASS: fresh release, duplicate-install gate, suspend/restore grants, unchanged source rows'

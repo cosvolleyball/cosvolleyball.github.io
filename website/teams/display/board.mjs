@@ -52,7 +52,8 @@ export function boardView(s,subs={},ended=false) {
   const rounds=[...new Set(courts.map(c=>c.current?.round).filter(Boolean))].sort();
   const round=closed ? (s.rotation_status==="ended_early"?"Rotation ended early":"Rotation complete")
     : (rounds.length>1?"Rounds ":"Round ")+rounds.join(" & ");
-  const rotation='Rotation '+String(s.rotation_id).slice(0,8).toUpperCase()+' · '+s.format+'v'+s.format+' · '+round;
+  const label = Number.isInteger(s.rotation_number) ? "Rotation " + s.rotation_number + " · " : "";
+  const rotation = label + s.format + "v" + s.format + " · " + round;
   const temporary=new Map();
   const guests=new Map();
   for(const {current,court} of courts) {

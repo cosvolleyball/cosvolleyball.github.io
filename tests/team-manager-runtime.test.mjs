@@ -8,7 +8,7 @@ const root=path.resolve(import.meta.dirname,"../website/teams");
 const page=fs.readFileSync(path.join(root,"index.html"),"utf8");
 const app=fs.readFileSync(path.join(root,"teams.mjs"),"utf8")
   .replace(/^import [^\n]*;\n/gm,"");
-const connection=fs.readFileSync(path.join(root,"../connection.mjs"),"utf8").replace("export async","async");
+const connection=fs.readFileSync(path.join(root,"../connection.mjs"),"utf8").replace(/^export /gm,"");
 const feed=fs.readFileSync(path.join(root,"public-feed.mjs"),"utf8").replace(/^export /gm,"");
 const optionsCode=fs.readFileSync(path.join(root,"rotation-options.mjs"),"utf8")
   .replace("export function rotationOptions","function rotationOptions");
@@ -59,9 +59,10 @@ async function boot({initialSnapshot,organizer=false,organizerRoster=[],
         select:()=>({
           eq:()=>({
             maybeSingle:async()=>({data:table==="organizers"&&allowed?{user_id:"organizer-id"}:null}),
-            order:async()=>({data:table==="events"?[{
+            order(){return this;},
+              range:async()=>({data:table==="events"?[{
               id:"a-event",title:"Example session",status:"published",
-              starts_at:"2026-11-16T22:00:00Z",visibility:"public"
+              starts_at:"2026-11-16T02:00:00Z",visibility:"public"
             }]:[]})
           })
         })
@@ -162,6 +163,7 @@ test("organizer: authorized user sees event picker and private management shell"
     assert(link.classList.contains("is-signed-in"));
     assert.equal(link.getAttribute("href"),"../?dashboard=1");
     assert.match(doc.querySelector("#tm-source-event").textContent,/Example session/);
+    assert.match(doc.querySelector("#tm-source-event").textContent,/11\/15\/2026/);
     assert(doc.querySelector("#tm-org-empty")&&!doc.querySelector("#tm-org-empty").hidden);
   }finally{t.close();}
 });
