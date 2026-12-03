@@ -527,6 +527,20 @@ function updateEmailHint() {
 }
 $("player-email").addEventListener("input",updateEmailHint);
 $("player-email").addEventListener("blur",updateEmailHint);
+// Keep an interrupted request recognizable across retries and same-tab reloads.
+const pendingRegistrations = new Map();
+function registrationRequest(key) {
+  let id = pendingRegistrations.get(key);
+  try { id ??= sessionStorage.getItem(key); } catch { /* Storage may be disabled. */ }
+  id ??= crypto.randomUUID();
+  pendingRegistrations.set(key, id);
+  try { sessionStorage.setItem(key, id); } catch { /* In-memory retry still works. */ }
+  return id;
+}
+function forgetRegistration(key) {
+  pendingRegistrations.delete(key);
+  try { sessionStorage.removeItem(key); } catch { /* Storage may be disabled. */ }
+}
 $("signup-form").addEventListener("submit",async ev=>{
   ev.preventDefault();
   const btn = $("submit-signup");
@@ -545,9 +559,11 @@ $("signup-form").addEventListener("submit",async ev=>{
   $("close-dialog").disabled = true;
   btn.textContent = "Registering…";
   $("signup-error").textContent = "";
+  const requestKey = "cos-registration:" + eventId + ":" + submittedEmail.toLowerCase();
   let data, error;
   try {
     ({data, error} = await supabase.rpc("register_for_open_gym", {
+      p_request_id: registrationRequest(requestKey),
       p_event_id: eventId, p_name: $("player-name").value.trim(),
       p_email: submittedEmail, p_phone: null,
       p_payment_method: $("payment-method").value,
@@ -562,6 +578,7 @@ $("signup-form").addEventListener("submit",async ev=>{
     btn.textContent = "Confirm registration";
   }
   if (error) {
+    if (error.code === "VB002") forgetRegistration(requestKey);
     if (error.code === "VB001") {
       $("signup-error").textContent = "You’re banned from registering. Contact an organizer if you have questions.";
       const reason = typeof error.details === "string" ? error.details.trim() : "";
@@ -575,6 +592,7 @@ $("signup-form").addEventListener("submit",async ev=>{
     $("signup-error").textContent = message.includes("duplicate") ? "You already have a registration for this event." : message;
     return;
   }
+  forgetRegistration(requestKey);
   $("signup-dialog").close();
   // Email delivery happens asynchronously. Do not claim a message was
   // delivered immediately, and never display the bearer management token.
@@ -979,7 +997,7 @@ async function phase9RefreshRow(control) {
   }
 }
 // One designated organizer collects payments for an event. Amounts below are
-// calculated from marked-paid registrations and the CURRENT event fee; they are
+// calculated from marked-paid registrations and their recorded fee; they are
 // not a direct Venmo integration or an independent confirmation of payment.
 const phase9Method = r => r.actual_payment_method || r.payment_method || "venmo";
 const phase9MethodNames = {venmo:"Venmo", cash:"Cash", apple_cash:"Apple Cash (legacy)"};
@@ -1025,10 +1043,11 @@ function phase9RosterRow(r) {
 }
 
 function phase9RosterPanel(event, registrations) {
-  const fee = Number(event.price_cents) || 0;
   const paid = registrations.filter(r => r.payment_status === "paid");
-  const sum = method => paid.filter(r => phase9Method(r) === method).length;
-  const venmo = sum("venmo"), cash = sum("cash"), other = paid.length - venmo - cash;
+  const venmo = paid.filter(r => phase9Method(r) === "venmo");
+  const cash = paid.filter(r => phase9Method(r) === "cash");
+  const other = paid.filter(r => !["venmo", "cash"].includes(phase9Method(r)));
+  const total = rows => money(rows.reduce((sum, r) => sum + r.paid_amount_cents, 0));
   const unpaid = registrations.filter(r => r.registration_status === "registered" && r.payment_status === "unpaid" && r.attendance_status !== "no_show").length;
   const noShow = registrations.filter(r => r.registration_status === "registered" && r.attendance_status === "no_show").length;
   const present = registrations.filter(r => r.registration_status === "registered" && r.attendance_status === "present").length;
@@ -1045,15 +1064,15 @@ function phase9RosterPanel(event, registrations) {
   ];
   return `<section class="phase9-checkin ${unpaidFiltered ? "phase9-unpaid-only" : ""}" aria-label="Payment and attendance summary">
     <div class="phase9-summary">
-      ${box("Venmo marked paid",money(venmo*fee),`${venmo} player${venmo===1?"":"s"}`,"phase9-venmo")}
-      ${box("Cash marked paid",money(cash*fee),`${cash} player${cash===1?"":"s"}`)}
-      ${box("Total marked paid",money(paid.length*fee),`${paid.length} player${paid.length===1?"":"s"}`)}
+      ${box("Venmo marked paid",total(venmo),`${venmo.length} player${venmo.length===1?"":"s"}`,"phase9-venmo")}
+      ${box("Cash marked paid",total(cash),`${cash.length} player${cash.length===1?"":"s"}`)}
+      ${box("Total marked paid",total(paid),`${paid.length} player${paid.length===1?"":"s"}`)}
       ${box("Still unpaid",String(unpaid),"Excludes no-shows","phase9-alert")}
       ${box("Present",String(present),"Checked in")}
       ${box("No-shows",String(noShow),"Marked absent")}
     </div>
-    ${other ? `<p class="phase9-legacy-note">${other} paid registration${other===1?"":"s"} (${money(other*fee)}) recorded through a legacy/other method and included in the total.</p>` : ""}
-    <p class="phase9-summary-note">Totals use marked-paid registrations at the event's listed price; confirm the actual Venmo balance before transferring funds. Attendance does not affect payment totals.</p>
+    ${other.length ? `<p class="phase9-legacy-note">${other.length} paid registration${other.length===1?"":"s"} (${total(other)}) recorded through a legacy/other method and included in the total.</p>` : ""}
+    <p class="phase9-summary-note">Totals use marked-paid registrations at the price recorded for each payment; confirm the actual Venmo balance before transferring funds. Attendance does not affect payment totals.</p>
     <div class="phase9-roster-toolbar"><h5>Player check-in</h5>
       <button type="button" class="button secondary phase9-unpaid-toggle" data-unpaid-toggle="${esc(event.id)}" aria-pressed="${unpaidFiltered}">${unpaidFiltered ? "Show all players" : "Show unpaid only"}</button>
     </div>
@@ -1126,7 +1145,7 @@ async function loadAdminEvents(){
     const ids = ordered.slice(start, start + 40).map(e => e.id);
     for (let offset = 0; ; offset += pageSize) {
       const {data, error} = await supabase.from("registrations")
-        .select("event_id,id,player_name,player_email,payment_method,actual_payment_method,payment_status,registration_status,attendance_status,payment_updated_by_email,attendance_updated_by_email,created_at")
+        .select("event_id,id,player_name,player_email,payment_method,actual_payment_method,payment_status,paid_amount_cents,registration_status,attendance_status,payment_updated_by_email,attendance_updated_by_email,created_at")
         .in("event_id", ids).order("created_at").order("id").range(offset, offset + pageSize - 1);
       if (!stillCurrent()) return;
       if (error) {
@@ -1298,9 +1317,9 @@ function wireRosterControls(container) {
   container.querySelectorAll("[data-cancel]").forEach(b=>b.addEventListener("click",async()=>{
     if (!confirm("Cancel this registration? If the player holds a confirmed spot, the next waitlisted player will be promoted automatically.")) return;
     b.disabled = true;
-    const { error } = await  supabase.from("registrations").update({
-      registration_status:"cancelled"
-    }).eq("id",b.dataset.cancel);
+    const { error } = await supabase.rpc("organizer_cancel_registration", {
+      p_registration_id: b.dataset.cancel
+    });
     if(error) alert(error.message);
     if (!dashboardRequested) await loadEvents(); if(validInviteToken) await loadInvitedEvent(); await loadAdminEvents();
   }));
