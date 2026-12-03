@@ -961,8 +961,39 @@ $("event-minute").addEventListener("change",updateEventEndPreview);
 $("event-duration").addEventListener("change",updateEventEndPreview);
 $("event-duration-custom").addEventListener("input",updateEventEndPreview);
 
+// Reuse the row's UUID only while this exact submission is unacknowledged.
+const pendingOrganizerInserts = new Map();
+async function insertOrganizerRow(table, payload, version) {
+  // The linked event's display label can change independently of the form.
+  const {event_label, ...fields} = payload;
+  const input = JSON.stringify([currentUser.id, table, fields]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  if (version !== organizerWorkspaceVersion) return;
+  const key = "cos-organizer-insert:" + Array.from(new Uint8Array(digest),
+    byte => byte.toString(16).padStart(2,"0")).join("");
+  let id = pendingOrganizerInserts.get(key);
+  try { id ??= sessionStorage.getItem(key); } catch { /* Keep the in-memory retry. */ }
+  id ??= crypto.randomUUID();
+  pendingOrganizerInserts.set(key, id);
+  try { sessionStorage.setItem(key, id); } catch { /* Keep the in-memory retry. */ }
+
+  const {error} = await supabase.from(table).insert({...payload, id});
+  if (error) {
+    if (error.code !== "23505" || version !== organizerWorkspaceVersion) throw error;
+    // A lost response can leave the row committed. A different unique
+    // constraint can also reject the insert, so verify this exact ID exists.
+    const {data, error:lookupError} = await supabase.from(table).select("id").eq("id",id).maybeSingle();
+    if (lookupError || data?.id !== id) throw lookupError || error;
+  }
+  pendingOrganizerInserts.delete(key);
+  try { sessionStorage.removeItem(key); } catch { /* Storage may be disabled. */ }
+}
+
+const eventSave = $("event-form").querySelector('button[type="submit"]');
+const closeEventEditor = () => { if (!eventSave.disabled) $("event-editor-dialog").close(); };
+
 function openEventEditor(event=null){
-  if (!isOrganizer) return;
+  if (!isOrganizer || eventSave.disabled) return;
   if (event) editEvent(event);
   else clearEditor();
   $("event-editor-dialog").showModal();
@@ -971,7 +1002,7 @@ function openEventEditor(event=null){
 // Duplicate only editable event settings. Never reuse the original event ID,
 // private invitation token, player registrations, or accounting records.
 function openDuplicateEventEditor(source) {
-  if (!isOrganizer || !source) return;
+  if (!isOrganizer || eventSave.disabled || !source) return;
   editEvent(source);
   $("edit-id").value = ""; // Submit uses INSERT, not UPDATE.
   $("event-date").value = ""; // Require the organizer to choose a new date.
@@ -983,10 +1014,13 @@ function openDuplicateEventEditor(source) {
   $("event-date").focus();
 }
 $("create-event").addEventListener("click",()=>openEventEditor());
-$("close-event-editor").addEventListener("click",()=>$("event-editor-dialog").close());
+$("close-event-editor").addEventListener("click",closeEventEditor);
+$("event-editor-dialog").addEventListener("cancel",event=>{
+  if (eventSave.disabled) event.preventDefault();
+});
 $("event-editor-dialog").addEventListener("click",event=>{
   // Native modal backdrop dismissal; clicks inside the content do nothing.
-  if (event.target === $("event-editor-dialog")) $("event-editor-dialog").close();
+  if (event.target === $("event-editor-dialog")) closeEventEditor();
 });
 
 function clearEditor(){
@@ -1008,9 +1042,10 @@ function clearEditor(){
   $("event-save-message").textContent="";
   updateEventEndPreview();
 }
-$("reset-event").addEventListener("click",()=>$("event-editor-dialog").close());
+$("reset-event").addEventListener("click",closeEventEditor);
 $("event-form").addEventListener("submit",async ev=>{
-  ev.preventDefault();if(!supabase||!isOrganizer)return;
+  ev.preventDefault();
+  if (!supabase || !isOrganizer || eventSave.disabled) return;
   const version = organizerWorkspaceVersion;
   const id=$("edit-id").value;
   const times = calculatedEventTimes();
@@ -1031,14 +1066,24 @@ $("event-form").addEventListener("submit",async ev=>{
     visibility: $("event-visibility").value,
     description: $("event-description").value.trim()
   };
-  const result=id?await supabase.from("events").update(payload).eq("id",id).select().single():await supabase.from("events").insert(payload).select().single();
-  if (version !== organizerWorkspaceVersion) return;
-  $("event-save-message").textContent=result.error?result.error.message:"Event saved.";
-  if(!result.error){
+  eventSave.disabled = $("close-event-editor").disabled = $("reset-event").disabled = true;
+  $("event-save-message").textContent = "Saving…";
+  try {
+    if (id) {
+      const {error} = await supabase.from("events").update(payload).eq("id",id).select("id").single();
+      if (error) throw error;
+    } else {
+      await insertOrganizerRow("events",payload,version);
+    }
+    if (version !== organizerWorkspaceVersion) return;
     $("event-editor-dialog").close();
     clearEditor();
-    notice(`Event ${id ? "updated" : "created"}: ${result.data.title}.`);
+    notice(`Event ${id ? "updated" : "created"}: ${payload.title}.`);
     await loadAdminEvents();
+  } catch (error) {
+    if (version === organizerWorkspaceVersion) $("event-save-message").textContent = error.message;
+  } finally {
+    eventSave.disabled = $("close-event-editor").disabled = $("reset-event").disabled = false;
   }
 });
 $("admin-filter").addEventListener("change",()=>{
@@ -1652,7 +1697,8 @@ $("finance-host-form").addEventListener("submit", async event => {
 
 $("finance-entry-form").addEventListener("submit", async event => {
   event.preventDefault();
-  if (!supabase || !isOrganizer) return;
+  const button = $("finance-save");
+  if (!supabase || !isOrganizer || button.disabled) return;
   const version = organizerWorkspaceVersion;
   const kind = $("finance-kind").value;
   const from = $("finance-host").value;
@@ -1676,13 +1722,11 @@ $("finance-entry-form").addEventListener("submit", async event => {
     event_label: eventRecord ? `${eventRecord.title} (${new Date(eventRecord.starts_at).toLocaleDateString("en-US", {timeZone:eventZone})})`.slice(0, 200) : null,
     note: $("finance-note").value.trim()
   };
-  const button = $("finance-save");
   button.disabled = true;
   $("finance-entry-feedback").textContent = "Saving…";
   try {
-    const { error } = await supabase.from("finance_transactions").insert(entry);
+    await insertOrganizerRow("finance_transactions",entry,version);
     if (version !== organizerWorkspaceVersion) return;
-    if (error) throw error;
     $("finance-amount").value = "";
     $("finance-note").value = "";
     $("finance-event").value = "";

@@ -83,7 +83,7 @@ const results = [];
         /^import[\s\S]*?;\n/,
         "const createClient=()=>window.fakeSupabase;\n",
       ) +
-        "\nwindow.testing={emailProblem,esc,calculatedEventTimes,selectedDurationMinutes,eventCard,eventDetailPage,fetchAllFinanceTransactions,renderFinances,loadAdminEvents,refreshAdmin,loadFinance,loadEvents,loadInvitedEvent,loadPhase8EventAudit,editEvent,openDuplicateEventEditor,openSignup,phase9RosterRow,phase9RosterPanel,calendarUtc,calendarEventDetails,googleCalendarLink,createIcsCalendar,configureRegistrationCalendar,setOrganizer:v=>isOrganizer=v,setFinance:(h,t)=>{financeHosts=h;financeTransactions=t}};",
+        "\nwindow.testing={emailProblem,esc,calculatedEventTimes,selectedDurationMinutes,eventCard,eventDetailPage,fetchAllFinanceTransactions,renderFinances,loadAdminEvents,refreshAdmin,loadFinance,loadEvents,loadInvitedEvent,loadPhase8EventAudit,editEvent,openDuplicateEventEditor,openSignup,phase9RosterRow,phase9RosterPanel,calendarUtc,calendarEventDetails,googleCalendarLink,createIcsCalendar,configureRegistrationCalendar,setOrganizer:v=>{isOrganizer=v;currentUser=v?{id:'fixture-organizer'}:null},setFinance:(h,t)=>{financeHosts=h;financeTransactions=t}};",
     );
     await new Promise((r) => setTimeout(r, 20));
   }
@@ -641,7 +641,7 @@ const results = [];
           payload.title === window.sourceEvent.title &&
           payload.starts_at === new Date("2027-02-05T01:00:00.000Z").toISOString() &&
           payload.status === "draft" && payload.visibility === "private" &&
-          !("id" in payload) && !("invite_token" in payload) &&
+          /^[0-9a-f-]{36}$/.test(payload.id) && payload.id !== window.sourceEvent.id && !("invite_token" in payload) &&
           !("registrations" in payload) && !("payment_status" in payload) &&
           document.getElementById("edit-id").value === "" &&
           document.getElementById("event-duplicate-hint").hidden;
