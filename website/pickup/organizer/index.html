@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#072b44">
+  <title>Open Gym Organizer</title>
+  <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../styles.css">
+  <link rel="stylesheet" href="../pickup.css">
+  <script type="module" src="../pickup.mjs"></script>
+</head>
+<body data-mode="organizer">
+  <a class="skip-link" href="#pickup-main">Skip to Open Gym</a>
+  <header class="site-header">
+    <div class="nav-wrap">
+      <a class="brand" href="../../"><img src="../../favicon-192.png" alt="" width="53" height="53">
+        <span>COLORADO SPRINGS <strong>PICKUP VOLLEYBALL</strong></span></a>
+      <nav class="site-nav" aria-label="Open Gym navigation">
+        <a href="../../">Events</a>
+        <a href="../">Open Gym</a>
+        <a href="../display/">Gym Display</a>
+      </nav>
+    </div>
+  </header>
+  <div id="connection-status" role="status" class="connection-status" hidden>Offline. Reconnect for live updates.</div>
+  <main id="pickup-main" class="pickup-main" tabindex="-1">
+    <div class="pickup-heading pickup-page-title">
+      <h1>Open Gym Organizer</h1><p class="pickup-status" id="session-status" role="status">Loading Open Gym…</p>
+    </div>
+    
+    <p id="pickup-message" class="pickup-message" role="status" hidden></p>
+    <div id="pickup-content"></div>
+    <noscript>Enable JavaScript to use the Open Gym queue.</noscript>
+  </main>
+  <dialog id="pickup-dialog" aria-labelledby="dialog-title">
+    <form id="pickup-form" class="pickup-form">
+      <div class="pickup-heading"><h2 id="dialog-title"></h2><button type="button" data-close aria-label="Close dialog">×</button></div>
+      <div id="fields"></div>
+      <p id="form-message" role="status" class="pickup-message" hidden></p>
+      <button class="button" type="submit" id="submit-action">Confirm</button>
+    </form>
+  </dialog>
+</body>
+</html>
