@@ -41,6 +41,7 @@ let pageSearch = '';
 let pageOffset = 0;
 let directory = new Map();
 let lastDirectory = '';
+let lastSessionControls = '';
 let form = null;
 let dialogVersion = 0;
 let pageVersion = 0;
@@ -73,6 +74,9 @@ function bindAuth() {
     pageVersion++;
     offset = pageOffset = 0;
     snapshot = null;
+    directory.clear();
+    lastDirectory = '';
+    clearStatus();
     if (dialog?.open) dialog.close();
     render();
     setTimeout(refresh, 0);
@@ -102,14 +106,12 @@ async function refresh() {
       return;
     }
     const changed = JSON.stringify(snapshot) !== JSON.stringify(next) || readError;
-    const directoryChanged = snapshot && (snapshot.pending !== next.pending ||
-      snapshot.session?.revision !== next.session?.revision);
     readError = false;
     snapshot = next;
     if (changed) {
       render();
     }
-    if (['players', 'requests'].includes(view) && (directoryChanged || !document.hidden)) void refreshDirectory();
+    if (['players', 'requests'].includes(view) && !document.hidden) void refreshDirectory();
   } catch {
     if (auth === authVersion) {
       readError = true;
@@ -198,16 +200,20 @@ function mySignups() {
     action('manage', 'Manage a signup with a personal PIN', '', '', !allowed) + '</section>';
 }
 
-function organizerHeader() {
+function sessionControls() {
   const s = snapshot.session;
-  return '<section class="pickup-panel"><div class="pickup-heading"><h2>Session Management</h2>' +
+  return '<section id="session-controls" class="pickup-panel"><div class="pickup-heading"><h2>Session Management</h2>' +
     action('logout', 'Sign out') + '</div><div class="pickup-actions">' +
     (s ? action(s.open ? 'close' : 'reopen', s.open ? 'Close registrations' : 'Reopen registrations', '', '', readError) +
       action(s.paused ? 'resume' : 'pause', s.paused ? 'Resume queue' : 'Pause queue', '', '', readError) +
       action('end', 'End session', '', '', s.open || readError) :
       action('start', 'Start session', '', '', readError)) +
-    action('shared_pin', 'Set shared PIN', '', '', readError) + '</div></section>' +
-    '<nav class="pickup-tabs" aria-label="Organizer sections">' +
+    action('shared_pin', 'Set shared PIN', '', '', readError) + '</div></section>';
+}
+
+function organizerHeader() {
+  lastSessionControls = sessionControls();
+  return lastSessionControls + '<nav class="pickup-tabs" aria-label="Organizer sections">' +
     [['queue', 'Queue Management'], ['requests', 'Player Requests (' + snapshot.pending + ')'], ['players', 'Player Directory']]
       .map(([key, label]) => '<button type="button" data-view="' + key + '"' +
         (key === view ? ' aria-current="page"' : '') + '>' + label + '</button>').join('') + '</nav>';
@@ -259,6 +265,11 @@ function render(force = false) {
   const activeData = out.contains(active) ? { ...active.dataset } : {};
   if (!force && $('directory-search') && ['players', 'requests'].includes(view)) {
     if (organizer) {
+      const controls = sessionControls();
+      if (lastSessionControls !== controls) {
+        $('session-controls').outerHTML = controls;
+        lastSessionControls = controls;
+      }
       const counter = out.querySelector('[data-view="requests"]');
       if (counter) counter.textContent = 'Player Requests (' + snapshot.pending + ')';
     }
@@ -369,7 +380,7 @@ function openDialog(name, id, extra) {
     (name === 'request_profile' ? '<p>Use your own name and choose a PIN. An organizer must approve your profile before you can sign up.</p>' : '') +
     (profile ? profileFields(person, ['request_profile','create_profile'].includes(name)) : '') +
     (name === 'sub_override' ? '<p>Override the occupied-team distance rule for this substitute.</p>' : '') +
-    (queuePicker ? searchBox('selection-search') + '<p id="chosen" class="pickup-choice-count"></p><div id="choices"></div>' : '') +
+    (queuePicker ? searchBox('selection-search') + '<div id="chosen" class="pickup-choice-count"></div><div id="choices"></div>' : '') +
     (name === 'manage' ? '<div id="self-controls"></div>' : '') +
     (targetPicker ? '<div id="teams-choice"></div>' : '') +
     (pinChange ? pin('pin', name === 'shared_pin' ? 'New shared PIN' : 'New personal PIN') + pin('confirm_pin', 'Confirm new PIN') : '') +
@@ -385,8 +396,9 @@ function openDialog(name, id, extra) {
 
 function updateSelection() {
   if (!form || !$('chosen')) return;
-  const names = Array.from(form.selections.values(), p => p.name).join(', ');
-  $('chosen').textContent = form.selections.size + ' of ' + form.max + ' selected' + (names ? ' · ' + names : '');
+  $('chosen').innerHTML = '<p>' + form.selections.size + ' of ' + form.max + ' selected</p>' +
+    (form.selections.size ? '<div class="pickup-actions">' + Array.from(form.selections.values(), p =>
+      action('deselect', 'Remove ' + p.name, p.id)).join('') + '</div>' : '');
   $('submit-action').disabled = pending || !form.selections.size || (form.mode === 'manage' && !form.operation);
 }
 
@@ -497,6 +509,15 @@ function onClick(event) {
   } else if (name === 'choice_page') {
     form.offset = Number(id);
     void refreshChoices();
+  } else if (name === 'deselect') {
+    form.selections.delete(id);
+    const checkbox = Array.from(dialog.querySelectorAll('[data-choice]')).find(input => input.value === id);
+    if (checkbox) checkbox.checked = false;
+    if (form.mode === 'manage') {
+      form.operation = null;
+      $('self-controls').replaceChildren();
+    }
+    updateSelection();
   } else if (name === 'target_page') {
     form.targetOffset = Number(id);
     void refreshTargets();

@@ -172,10 +172,21 @@ $$;
 create function pickup_internal.pin_allowed(browser bytea, target text)
 returns boolean language plpgsql set search_path = '' as $$
 begin
-  -- An invalid browser cannot reach this point. Changing browsers cannot reset the target limit.
-  if not pickup_internal.hit('pin:global', 100, interval '10 minutes') then return false; end if;
-  if not pickup_internal.hit('pin:b:' || encode(browser,'hex'), 8, interval '10 minutes') then return false; end if;
-  return pickup_internal.hit('pin:t:' || target, 8, interval '10 minutes');
+  -- Bound verification work independently. Only incorrect PINs count against a browser or target.
+  if not pickup_internal.hit('pin:checks', 150, interval '10 minutes') then return false; end if;
+  return not exists (select 1 from pickup_internal.limits
+    where until_at > statement_timestamp()
+      and ((scope='pin:failures' and attempts >= 100)
+        or (scope in ('pin:b:' || encode(browser,'hex'),'pin:t:' || target) and attempts >= 8)));
+end
+$$;
+
+create function pickup_internal.pin_failed(browser bytea, target text)
+returns void language plpgsql set search_path = '' as $$
+begin
+  perform pickup_internal.hit('pin:failures', 100, interval '10 minutes');
+  perform pickup_internal.hit('pin:b:' || encode(browser,'hex'), 8, interval '10 minutes');
+  perform pickup_internal.hit('pin:t:' || target, 8, interval '10 minutes');
 end
 $$;
 
@@ -362,7 +373,7 @@ begin
         return '{"ok":false,"error":"Too many profile requests. Try again later or see an organizer."}';
       end if;
       if exists(select 1 from pickup_internal.players p
-        where lower(p.display_name)=lower(pickup_internal.label(first,last,chosen_nickname))) then
+        where p.active and lower(p.display_name)=lower(pickup_internal.label(first,last,chosen_nickname))) then
         return '{"ok":false,"error":"That player name is already in use. Choose a distinguishing nickname or ask an organizer."}';
       end if;
       if exists(select 1 from pickup_internal.requests r
@@ -386,9 +397,11 @@ begin
       if action='approve_profile' then delete from pickup_internal.requests where id=pending.id; end if;
     elsif action='edit_profile' then
       update pickup_internal.players set first_name=first,last_name=last,nickname=chosen_nickname where id=pid;
+      if not found then raise exception 'Player not found.'; end if;
     elsif action='active_profile' then
       update pickup_internal.players set active=(payload->>'active')::boolean where id=pid;
-      if found and not (payload->>'active')::boolean then
+      if not found then raise exception 'Player not found.'; end if;
+      if not (payload->>'active')::boolean then
         select id into sid from pickup_internal.sessions;
         delete from pickup_internal.substitutes where session_id=sid and player_id=pid;
         get diagnostics removed = row_count;
@@ -457,6 +470,9 @@ begin
   elsif action='move' then
     select * into original from pickup_internal.registrations where session_id=s.id and player_id=pid;
     if not found then raise exception 'That player no longer has a regular signup.'; end if;
+    if (payload ? 'from_team') and (payload->>'from_team')::uuid is distinct from original.team_id then
+      raise exception 'That signup moved. Review the current queue before changing it.';
+    end if;
     if original.team_id=tid then raise exception 'That player is already on this team.'; end if;
     if not admin and not s.registration_open and not destination.had_players then
       raise exception 'While registration is closed, transfers must be to occupied teams.';
@@ -472,8 +488,9 @@ begin
       browser_hash=case when admin then original.browser_hash else browser end
       where session_id=s.id and player_id=pid;
   elsif action='leave' then
-    delete from pickup_internal.registrations where session_id=s.id and player_id=pid;
-    if not found then raise exception 'That player no longer has a regular signup.'; end if;
+    delete from pickup_internal.registrations where session_id=s.id and player_id=pid
+      and (not (payload ? 'from_team') or team_id=(payload->>'from_team')::uuid);
+    if not found then raise exception 'That player no longer has that regular signup.'; end if;
   elsif action='sub' then
     if not coalesce(pickup_internal.sub_eligible(s.id,pid,tid,override_position),false) then
       raise exception 'That player is no longer eligible to substitute for Up Next.';
@@ -484,8 +501,9 @@ begin
     end if;
     insert into pickup_internal.substitutes values (s.id,pid,tid,case when not admin then browser end,override_position);
   elsif action='withdraw_sub' then
-    delete from pickup_internal.substitutes where session_id=s.id and player_id=pid;
-    if not found then raise exception 'That player no longer has a substitute spot.'; end if;
+    delete from pickup_internal.substitutes where session_id=s.id and player_id=pid
+      and (not (payload ? 'from_team') or team_id=(payload->>'from_team')::uuid);
+    if not found then raise exception 'That player no longer has that substitute spot.'; end if;
   elsif action='skip' then
     if front_id is null or pickup_internal.room(s.id,front_id)=0 then
       raise exception 'Only an incomplete Up Next team can skip.';
@@ -646,6 +664,7 @@ begin
           return '{"ok":false,"error":"Too many PIN attempts. Wait up to 10 minutes or ask an organizer."}';
         end if;
         if not pickup_internal.check_pin(p_payload->>'pin',config.pepper,verifier) then
+          perform pickup_internal.pin_failed(browser,target);
           return '{"ok":false,"error":"The PIN is incorrect."}';
         end if;
       end if;

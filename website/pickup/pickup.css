@@ -53,7 +53,7 @@
 .pickup-choices { border: 0; padding: 0; min-width: 0; margin: 0; max-height: 32dvh; overflow: auto }
 .pickup-choices label { display: flex; min-height: 44px; align-items: center; gap: .65rem; margin: 0; padding: .4rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere }
 .pickup-choices input { accent-color: var(--navy); width: 22px; height: 22px; flex: none }
-.pickup-choice-count { max-height: 4.5em; overflow: auto; overflow-wrap: anywhere }
+.pickup-choice-count { max-height: 22dvh; overflow: auto; overflow-wrap: anywhere; margin-block: .4rem }
 .pickup-tag { font-size: .8em; font-weight: 700; margin-left: .4em }
 .pickup-help { max-width: 65ch }
 [data-mode="display"] { background: var(--deep); color: white; overflow: hidden }
