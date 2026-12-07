@@ -1,0 +1,349 @@
+// Browser workflow test backed by the real migration in disposable PostgreSQL.
+// A loopback-only adapter stands in for Supabase HTTP auth and Realtime transport.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { extname, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import { chromium, devices, webkit } from "playwright";
+
+const db = process.env.PICKUP_TEST_DATABASE;
+assert.match(db ?? "", /^pickup_/);
+const root = resolve(process.env.PICKUP_TEST_SITE ?? new URL("../../website", import.meta.url).pathname);
+const run = promisify(execFile);
+const adminId = "75555555-5555-4555-8555-555555555555";
+const strangerId = "76666666-6666-4666-8666-666666666666";
+const literal = value => value == null ? "null" : "'" + String(value).replaceAll("'", "''") + "'";
+const sql = async command => (await run("psql", ["-XAtq", "-v", "ON_ERROR_STOP=1", "-d", db, "-c", command])).stdout.trim();
+const authToken = id => {
+  const segment = data => Buffer.from(JSON.stringify(data)).toString("base64url");
+  return segment({ alg: "HS256", typ: "JWT" }) + "." +
+    segment({ sub: id, exp: Math.floor(Date.now() / 1000) + 3600, role: "authenticated" }) + ".fixture";
+};
+const users = new Map([
+  ["organizer@example.test", { id: adminId, token: authToken(adminId) }],
+  ["visitor@example.test", { id: strangerId, token: authToken(strangerId) }],
+]);
+const authIds = new Map(Array.from(users.values(), u => [u.token,u.id]));
+const channels = new Set();
+const receipts = [];
+let loseResponseTo = null;
+let broadcasts = true;
+let origin;
+let browser;
+let mobile;
+let tv;
+let dashboard;
+
+function broadcast() {
+  if (!broadcasts) return;
+  for (const { socket, topic, array, joinRef } of channels) {
+    const body = { event: "changed", type: "broadcast", payload: {} };
+    socket.send(JSON.stringify(array ? [joinRef,null,topic,"broadcast",body] :
+      { topic, event: "broadcast", payload: body, ref: null }));
+  }
+}
+
+function json(res, status, data) {
+  res.writeHead(status, { "Content-Type": "application/json" });
+  res.end(data === undefined ? undefined : JSON.stringify(data));
+}
+
+async function handle(req, res) {
+  const path = new URL(req.url, "http://localhost").pathname;
+  if (req.method === "POST" && path === "/auth/v1/token") {
+    const credentials = JSON.parse(await body(req));
+    const who = users.get(credentials.email);
+    if (!who || credentials.password !== "test-only-password") {
+      json(res, 400, { msg: "Invalid login credentials", error_code: "invalid_credentials" });
+      return;
+    }
+    json(res, 200, {
+      access_token: who.token, refresh_token: "fixture", expires_in: 3600, token_type: "bearer",
+      user: { id: who.id, aud: "authenticated", email: credentials.email, user_metadata: {}, app_metadata: {} }
+    });
+    return;
+  }
+  if (req.method === "POST" && path === "/auth/v1/logout") {
+    json(res, 204);
+    return;
+  }
+  const route = path.match(/^\/rest\/v1\/rpc\/pickup_(read|action|directory)$/);
+  if (req.method === "POST" && route) {
+    const args = JSON.parse(await body(req));
+    const uid = authIds.get(req.headers.authorization?.replace(/^Bearer /, "")) ?? "";
+    const role = uid ? "authenticated" : "anon";
+    const columns = {
+      read: ["p_browser","p_offset","p_display"],
+      directory: ["p_search","p_offset","p_mode","p_team"],
+      action: ["p_action","p_session_id","p_request_id","p_browser","p_payload"]
+    }[route[1]];
+    const values = columns.map(col => literal(col === "p_payload" ? JSON.stringify(args[col]) : args[col])).join(", ");
+    try {
+      const result = JSON.parse(await sql("set role " + role + "; set request.jwt.claim.sub=" + literal(uid) +
+        "; select public.pickup_" + route[1] + "(" + values + ")"));
+      if (route[1] === "action" && result.ok) {
+        receipts.push({ action: args.p_action, id: args.p_request_id });
+        broadcast();
+      }
+      json(res, 200, result);
+    } catch (err) {
+      const line = err.stderr?.match(/^ERROR:\s*(.*)/m)?.[1] ?? "Fixture RPC failed";
+      json(res, 400, { code: "P0001", message: line });
+    }
+    return;
+  }
+  if (req.method !== "GET") {
+    json(res, 404, {});
+    return;
+  }
+  const file = resolve(root, "." + path + (path.endsWith("/") ? "index.html" : ""));
+  if (!file.startsWith(root + sep)) {
+    json(res, 404, {});
+    return;
+  }
+  try {
+    const bytes = await readFile(file);
+    const type = { ".mjs":"text/javascript", ".js":"text/javascript", ".html":"text/html",
+      ".css":"text/css", ".woff2":"font/woff2", ".svg":"image/svg+xml", ".png":"image/png" }[extname(file)];
+    res.writeHead(200, { "Content-Type": type || "application/octet-stream" });
+    res.end(bytes);
+  } catch {
+    json(res, 404, {});
+  }
+}
+
+async function body(req) {
+  const parts = [];
+  for await (const chunk of req) parts.push(chunk);
+  return Buffer.concat(parts).toString();
+}
+
+const server = createServer((req,res) => { void handle(req,res).catch(() => json(res, 500, { message:"Fixture request failed" })); });
+
+async function context(options) {
+  const ctx = await browser.newContext(options);
+  await ctx.addInitScript(url => {
+    window.PICKUP_STAGING_CONFIG = { url, publishableKey: "sb_publishable_test_only" };
+  },origin);
+  await ctx.route("**/*", route =>
+    route.request().url().startsWith(origin + "/") ? route.continue() : route.abort());
+  await ctx.routeWebSocket("**/realtime/v1/websocket*", socket => {
+    let channel;
+    socket.onMessage(raw => {
+      const wire = JSON.parse(raw);
+      const array = Array.isArray(wire);
+      const [joinRef, ref, topic, event] = array ? wire : [null,wire.ref,wire.topic,wire.event];
+      if (event === "phx_join") {
+        channel = { socket, topic, array, joinRef: joinRef ?? ref };
+        channels.add(channel);
+      }
+      if (["phx_join","heartbeat","phx_leave"].includes(event)) {
+        const payload = { status: "ok", response: {} };
+        socket.send(JSON.stringify(array ? [joinRef,ref,topic,"phx_reply",payload] :
+          { topic,event:"phx_reply",payload,ref }));
+      }
+    });
+    socket.onClose(() => { if (channel) channels.delete(channel); });
+  });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(5000);
+  return page;
+}
+
+const waitText = (page, selector, text, timeout = 5000) => page.waitForFunction(
+  ({ selector, text }) => document.querySelector(selector)?.textContent.includes(text),
+  { selector, text }, { timeout }
+);
+const button = (page, name) => page.getByRole("button", { name, exact:true });
+const modal = page => page.getByRole("dialog");
+const confirm = (page, label = "Confirm") => modal(page).getByRole("button", { name:label, exact:true }).click();
+
+async function login(page, email) {
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill("test-only-password");
+  await button(page,"Sign in").click();
+}
+const withinWidth = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+if (await sql("select count(*) from pickup_internal.sessions") !== "0") throw new Error("Use a fresh isolated database.");
+await sql("insert into auth.users(id) values (" + literal(adminId) + "),(" + literal(strangerId) + "); "
+  + "insert into public.organizers(user_id) values (" + literal(adminId) + "); "
+  + "with added as (insert into pickup_internal.players(first_name,last_name) "
+  + "select 'Browser Player',lpad(n::text,2,'0') from generate_series(1,24) n returning id) "
+  + "insert into pickup_internal.credentials select id,pickup_internal.hash_pin('0042',pepper) "
+  + "from added cross join pickup_internal.settings; "
+  + "insert into pickup_internal.players(first_name,last_name) values ('<img src=x onerror=alert(1)>','Browser Fixture');");
+try {
+  await new Promise(done => server.listen(0,"127.0.0.1",done));
+  origin = "http://127.0.0.1:" + server.address().port;
+  browser = process.env.PICKUP_CHROMIUM_PATH
+    ? await chromium.launch({ executablePath: process.env.PICKUP_CHROMIUM_PATH, args:["--no-sandbox"] })
+    : await webkit.launch();
+  mobile = await context({ ...devices["iPhone 13"], defaultBrowserType: undefined });
+  dashboard = await context({ viewport: { width:1280, height:800 } });
+  tv = await context({ viewport: { width:1920, height:1080 } });
+  const errors = [];
+  for (const p of [mobile, dashboard, tv]) p.on("pageerror", err => errors.push(err.message));
+
+  await mobile.goto(origin + "/");
+  assert.equal(await mobile.getByRole("link",{name:"Pickup",exact:true}).getAttribute("href"), "./pickup/");
+  await mobile.getByRole("link",{name:"Pickup",exact:true}).click();
+  await waitText(mobile,"#session-status","No active session");
+  assert.equal(await mobile.title(),"Open Gym");
+  assert.ok(await withinWidth(mobile));
+  await tv.goto(origin + "/pickup/display/");
+  await waitText(tv,"#session-status","No active session");
+
+  await dashboard.goto(origin + "/pickup/organizer/");
+  await login(dashboard,"visitor@example.test");
+  await waitText(dashboard,"#pickup-content","account is not an organizer");
+  assert.equal(await button(dashboard,"Start session").count(),0);
+  await button(dashboard,"Sign out").click();
+  await login(dashboard,"organizer@example.test");
+  await button(dashboard,"Start session").click();
+  await confirm(dashboard);
+  await waitText(dashboard,"#session-status","Registration open");
+  await waitText(mobile,"#session-status","Registration open",3000);
+  assert.equal(await mobile.locator(".pickup-team").count(),4);
+
+  await button(mobile,"Players").click();
+  await mobile.getByLabel("Search by name or nickname").fill("Browser Fixture");
+  await waitText(mobile,"#directory-results","<img src=x onerror=alert(1)>");
+  assert.equal(await mobile.locator("#directory-results img").count(),0);
+  await button(mobile,"Register New Player").click();
+  const profile = modal(mobile);
+  await profile.getByLabel("First name").fill("Mobile");
+  await profile.getByLabel("Last name").fill("Guest");
+  assert.equal(await profile.getByLabel("Personal PIN",{exact:true}).getAttribute("inputmode"),"numeric");
+  assert.equal(await profile.getByLabel("Personal PIN",{exact:true}).getAttribute("type"),"password");
+  await profile.getByLabel("Personal PIN",{exact:true}).fill("0031");
+  await profile.getByLabel("Confirm personal PIN").fill("0032");
+  await confirm(mobile,"Send request");
+  await waitText(mobile,"#form-message","PINs must match");
+  await profile.getByLabel("Confirm personal PIN").fill("0031");
+  await confirm(mobile,"Send request");
+  await waitText(mobile,"#pickup-message","Request sent");
+  await button(dashboard,"Player Requests (1)").click();
+  await waitText(dashboard,"#directory-results","Mobile Guest");
+  await button(dashboard,"Approve").click();
+  await confirm(dashboard);
+  await button(dashboard,"Player Requests (0)").waitFor();
+
+  await button(mobile,"Queue").click();
+  const team = mobile.locator("article").filter({ has:mobile.getByRole("heading",{name:"Team 3",exact:true}) });
+  await team.getByRole("button",{name:"Add players"}).click();
+  await modal(mobile).getByRole("checkbox",{name:"Browser Player 01",exact:true}).check();
+  const secondPlayer = modal(mobile).getByRole("checkbox",{name:"Browser Player 02",exact:true});
+  await secondPlayer.check();
+  await button(mobile,"Remove Browser Player 02").click();
+  assert.equal(await secondPlayer.isChecked(),false);
+  await secondPlayer.check();
+  await mobile.route("**/rest/v1/rpc/pickup_action", async route => {
+    if (loseResponseTo === route.request().postDataJSON().p_action) {
+      loseResponseTo = null;
+      const completed = await route.fetch();
+      assert.equal((await completed.json()).ok,true);
+      await route.abort("failed");
+      return;
+    }
+    await route.fallback();
+  });
+  loseResponseTo = "join";
+  await confirm(mobile,"Confirm signup");
+  await waitText(mobile,"#form-message","Could not confirm");
+  await confirm(mobile,"Confirm signup");
+  await waitText(mobile,"#pickup-message","Signup saved");
+  const joins = receipts.filter(r => r.action === "join");
+  assert.equal(joins.length,2);
+  assert.equal(joins[0].id,joins[1].id);
+  await waitText(tv,"#pickup-content","Browser Player 02",3000);
+  await button(mobile,"My Signups").click();
+  await waitText(mobile,"#pickup-content","Browser Player 02");
+  assert.equal(await button(mobile,"Leave team").count(),2);
+  assert.ok(await withinWidth(mobile));
+
+  const other = await context({ viewport:{width:390,height:844} });
+  await other.goto(origin + "/pickup/#mine");
+  await waitText(other,"#pickup-content","No signups on this browser");
+  await button(other,"Manage a signup with a personal PIN").click();
+  await modal(other).getByRole("radio",{name:"Browser Player 01",exact:true}).check();
+  await modal(other).getByLabel("Action").selectOption("move");
+  await modal(other).locator("#target-team").selectOption({label:"Team 1 · 6 open"});
+  await modal(other).getByLabel("Your personal PIN").fill("0042");
+  await confirm(other);
+  await waitText(other,"#pickup-content","Browser Player 01");
+  assert.equal(await button(other,"Leave team").count(),1);
+  await waitText(mobile,"#pickup-content","Browser Player 02");
+  await mobile.waitForFunction(() => !document.querySelector("#pickup-content").textContent.includes("Browser Player 01"));
+
+  await button(dashboard,"Queue Management").click();
+  await button(dashboard,"Pause queue").click();
+  await confirm(dashboard);
+  await waitText(mobile,"#session-status","Queue paused",3000);
+  assert.equal(await button(mobile,"Leave team").isDisabled(),true);
+  assert.equal(await tv.locator("button, input, select").count(),0);
+  assert.ok(await tv.evaluate(() => document.documentElement.scrollHeight <= innerHeight));
+  broadcasts = false;
+  await mobile.context().setOffline(true);
+  await mobile.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await mobile.getByText("Offline. Reconnect for live updates.").waitFor({state:"visible"});
+  await button(dashboard,"Resume queue").click();
+  await confirm(dashboard);
+  await waitText(dashboard,"#session-status","Registration open");
+  await mobile.context().setOffline(false);
+  await mobile.evaluate(() => window.dispatchEvent(new Event("online")));
+  await waitText(mobile,"#session-status","Registration open",3000);
+  await mobile.getByText("Offline. Reconnect for live updates.").waitFor({state:"hidden"});
+
+  broadcasts = true;
+  async function addPlayers(teamHeading, names) {
+    await dashboard.locator("article").filter({
+      has:dashboard.getByRole("heading",{name:teamHeading,exact:true})
+    }).getByRole("button",{name:"Add players",exact:true}).click();
+    for (const n of names) {
+      const label = "Browser Player " + String(n).padStart(2,"0");
+      await modal(dashboard).getByRole("checkbox",{name:label,exact:true}).check();
+    }
+    await confirm(dashboard,"Confirm signup");
+    await modal(dashboard).waitFor({state:"hidden"});
+  }
+  await addPlayers("Up Next · Team 1",[3,4,5,6,7]);
+  await addPlayers("Team 4",[8]);
+  await addPlayers("Team 5",[9]);
+  await waitText(tv,"#pickup-content","Waiting 3 · Team 5",3000);
+  assert.equal(await tv.locator("article").count(),4);
+  assert.equal(await tv.locator('article[data-front="true"] li').count(),6);
+  assert.ok(await tv.evaluate(() => document.documentElement.scrollHeight <= innerHeight));
+
+  await button(mobile,"Queue").click();
+  await button(mobile,"Next Team").click();
+  const sharedPin = modal(mobile).getByLabel("Shared Open Gym PIN");
+  assert.equal(await sharedPin.getAttribute("inputmode"),"numeric");
+  await sharedPin.fill("6789");
+  await confirm(mobile);
+  await waitText(tv,"#pickup-content","Up Next · Team 3",3000);
+  await button(mobile,"Previous Team").click();
+  await modal(mobile).getByLabel("Shared Open Gym PIN").fill("6789");
+  await confirm(mobile);
+  await waitText(tv,"#pickup-content","Up Next · Team 1",3000);
+
+  await button(dashboard,"Close registrations").click();
+  await confirm(dashboard);
+  await button(dashboard,"End session").click();
+  await confirm(dashboard,"Confirm end session");
+  await waitText(dashboard,"#session-status","No active session");
+  await button(dashboard,"Sign out").click();
+  await waitText(dashboard,"#pickup-content","Organizer sign-in");
+  assert.deepEqual(errors,[]);
+  console.log("Open Gym browser workflows passed at mobile, desktop and 1080p, including authorization, live refresh, reconnect and response-loss retry.");
+} finally {
+  await browser?.close();
+  server.close();
+  await sql("delete from pickup_internal.sessions; delete from pickup_internal.limits; "
+    + "delete from pickup_internal.requests where first_name='Mobile'; "
+    + "delete from pickup_internal.players where first_name in ('Browser Player','Mobile','<img src=x onerror=alert(1)>'); "
+    + "delete from public.organizers where user_id=" + literal(adminId) + "; "
+    + "delete from auth.users where id in (" + literal(adminId) + "," + literal(strangerId) + ");");
+}
