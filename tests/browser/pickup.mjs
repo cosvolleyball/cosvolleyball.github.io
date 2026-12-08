@@ -215,7 +215,7 @@ try {
   await button(mobile,"Register New Player").click();
   const profile = modal(mobile);
   await profile.getByLabel("First name").fill("Mobile");
-  await profile.getByLabel("Last name").fill("Guest");
+  assert.equal(await profile.getByLabel("Last name (optional)").getAttribute("required"),null);
   assert.equal(await profile.getByLabel("Personal PIN",{exact:true}).getAttribute("inputmode"),"numeric");
   assert.equal(await profile.getByLabel("Personal PIN",{exact:true}).getAttribute("type"),"password");
   await profile.getByLabel("Personal PIN",{exact:true}).fill("0031");
@@ -226,10 +226,21 @@ try {
   await confirm(mobile,"Send request");
   await waitText(mobile,"#pickup-message","Request sent");
   await button(dashboard,"Player Requests (1)").click();
-  await waitText(dashboard,"#directory-results","Mobile Guest");
+  await waitText(dashboard,"#directory-results","Mobile");
   await button(dashboard,"Approve").click();
+  assert.equal(await modal(dashboard).getByLabel("Last name (optional)").inputValue(),"");
   await confirm(dashboard);
   await button(dashboard,"Player Requests (0)").waitFor();
+  await button(dashboard,"Player Directory").click();
+  await dashboard.getByLabel("Search by name or nickname").fill("Mobile");
+  await dashboard.locator("#directory-results li").filter({hasText:"Mobile"}).getByRole("button",{name:"Edit",exact:true}).click();
+  await modal(dashboard).getByLabel("Last name (optional)").fill("Guest");
+  await confirm(dashboard);
+  await waitText(dashboard,"#directory-results","Mobile Guest");
+  await dashboard.locator("#directory-results li").filter({hasText:"Mobile Guest"}).getByRole("button",{name:"Edit",exact:true}).click();
+  await modal(dashboard).getByLabel("Last name (optional)").fill("");
+  await confirm(dashboard);
+  await dashboard.locator('#directory-results').getByText("Mobile",{exact:true}).waitFor();
 
   await button(mobile,"Queue").click();
   const team = mobile.locator("article").filter({ has:mobile.getByRole("heading",{name:"Team 3",exact:true}) });
