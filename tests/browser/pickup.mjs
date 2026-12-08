@@ -178,6 +178,7 @@ await sql("insert into auth.users(id) values (" + literal(adminId) + "),(" + lit
   + "select 'Browser Player',lpad(n::text,2,'0') from generate_series(1,24) n returning id) "
   + "insert into pickup_internal.credentials select id,pickup_internal.hash_pin('0042',pepper) "
   + "from added cross join pickup_internal.settings; "
+  + "update pickup_internal.players set nickname='Volley Ace' where first_name='Browser Player' and last_name='02'; "
   + "insert into pickup_internal.players(first_name,last_name) values ('<img src=x onerror=alert(1)>','Browser Fixture');");
 try {
   await new Promise(done => server.listen(0,"127.0.0.1",done));
@@ -201,9 +202,23 @@ try {
   });
   await mobile.goto(origin + "/");
   assert.equal(await mobile.getByRole("link",{name:"Pickup",exact:true}).getAttribute("href"), "./pickup/");
-  await mobile.getByRole("link",{name:"Pickup",exact:true}).click();
+  const organizerStyle = link => link.evaluate(element => {
+    const style = getComputedStyle(element);
+    return [style.borderColor,style.borderWidth,style.borderRadius,style.color,style.padding,style.fontSize,style.fontWeight];
+  });
+  const mainOrganizerStyle = await organizerStyle(mobile.getByRole("link",{name:"Organizer Login",exact:true}));
+  await mobile.goto(origin + "/pickup/#players");
   await waitText(mobile,"#session-status","No active session");
   assert.equal(await mobile.title(),"Open Gym");
+  assert.deepEqual(await mobile.locator(".pickup-tabs button").allTextContents(),["Queue","My Signups"]);
+  assert.equal(await button(mobile,"Queue").getAttribute("aria-current"),"page");
+  assert.equal(await mobile.getByRole("link",{name:"Events",exact:true}).count(),0);
+  const organizerLink = mobile.getByRole("link",{name:"Organizer",exact:true});
+  assert.equal(await organizerLink.getAttribute("href"),"organizer/");
+  assert.deepEqual(await organizerStyle(organizerLink),mainOrganizerStyle);
+  await button(mobile,"Register New Player").click();
+  await modal(mobile).getByRole("heading",{name:"Register New Player"}).waitFor();
+  await button(mobile,"Close dialog").click();
   assert.ok(await withinWidth(mobile));
   await tv.goto(origin + "/pickup/display/");
   await waitText(tv,"#session-status","No active session");
@@ -224,11 +239,13 @@ try {
   await waitText(mobile,"#session-status","Registration open",3000);
   assert.equal(await mobile.locator(".pickup-team").count(),4);
 
-  await button(mobile,"Players").click();
+  await mobile.getByRole("button",{name:"Add players",exact:true}).first().click();
   await mobile.getByLabel("Search by name or nickname").fill("Browser Fixture");
-  await waitText(mobile,"#directory-results","<img src=x onerror=alert(1)>");
-  assert.equal(await mobile.locator("#directory-results img").count(),0);
-  await button(mobile,"Register New Player").click();
+  await waitText(mobile,"#choices","<img src=x onerror=alert(1)>");
+  assert.equal(await mobile.locator("#choices img").count(),0);
+  await modal(mobile).getByRole("button",{name:"Register New Player",exact:true}).click();
+  await modal(mobile).getByRole("heading",{name:"Register New Player"}).waitFor();
+  assert.equal(await mobile.locator("#selection-search").count(),0);
   const profile = modal(mobile);
   await profile.getByLabel("First name").fill("Mobile");
   assert.equal(await profile.getByLabel("Last name (optional)").getAttribute("required"),null);
@@ -301,13 +318,16 @@ try {
   await confirm(dashboard);
   await button(dashboard,"Player Requests (0)").waitFor();
 
-  await button(mobile,"Queue").click();
   const team = mobile.locator("article").filter({ has:mobile.getByRole("heading",{name:"Team 3",exact:true}) });
   await team.getByRole("button",{name:"Add players"}).click();
   await modal(mobile).getByRole("checkbox",{name:"Browser Player 01",exact:true}).check();
-  const secondPlayer = modal(mobile).getByRole("checkbox",{name:"Browser Player 02",exact:true});
+  const playerSearch = modal(mobile).getByLabel("Search by name or nickname");
+  await playerSearch.fill("Browser Player 02");
+  await waitText(mobile,"#choices","No eligible players match");
+  await playerSearch.fill("Volley Ace");
+  const secondPlayer = modal(mobile).getByRole("checkbox",{name:"Volley Ace",exact:true});
   await secondPlayer.check();
-  await button(mobile,"Remove Browser Player 02").click();
+  await button(mobile,"Remove Volley Ace").click();
   assert.equal(await secondPlayer.isChecked(),false);
   await secondPlayer.check();
   await mobile.route("**/rest/v1/rpc/pickup_action", async route => {
@@ -328,10 +348,14 @@ try {
   const joins = receipts.filter(r => r.action === "join");
   assert.equal(joins.length,2);
   assert.equal(joins[0].id,joins[1].id);
-  await waitText(tv,"#pickup-content","Browser Player 02",3000);
+  await waitText(mobile,"#pickup-content","Volley Ace");
+  await waitText(tv,"#pickup-content","Volley Ace",3000);
+  for (const page of [mobile,tv]) {
+    assert.ok(!(await page.locator("#pickup-content").textContent()).includes("Browser Player 02"));
+  }
   assert.ok(!mobileReads.some(path => path.endsWith("pickup_owned")));
   await button(mobile,"My Signups").click();
-  await waitText(mobile,"#pickup-content","Browser Player 02");
+  await waitText(mobile,"#pickup-content","Volley Ace");
   assert.ok(mobileReads.some(path => path.endsWith("pickup_owned")));
   assert.equal(await button(mobile,"Leave team").count(),2);
   assert.ok(await withinWidth(mobile));
@@ -349,7 +373,7 @@ try {
   await confirm(other);
   await waitText(other,"#pickup-content","Browser Player 01");
   assert.equal(await button(other,"Leave team").count(),1);
-  await waitText(mobile,"#pickup-content","Browser Player 02");
+  await waitText(mobile,"#pickup-content","Volley Ace");
   await mobile.waitForFunction(() => !document.querySelector("#pickup-content").textContent.includes("Browser Player 01"));
 
   await button(dashboard,"Queue Management").click();

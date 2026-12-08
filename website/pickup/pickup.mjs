@@ -34,7 +34,7 @@ const readArgs = (p_offset = 0) => ({ p_browser: token, p_offset, p_display: dis
 
 let snapshot = null;
 let readError = false;
-let view = organizer ? 'queue' : (['queue', 'mine', 'players'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'queue');
+let view = !organizer && location.hash === '#mine' ? 'mine' : 'queue';
 let offset = 0;
 let mineOffset = 0;
 let myRows = null;
@@ -211,7 +211,8 @@ function teamCard(team, pos) {
 
 function queue() {
   const s = snapshot.session;
-  if (!s) return '<section class="pickup-panel"><h2>The queue is closed</h2><p>An organizer will open the next session.</p></section>';
+  const register = organizer ? '' : action('request_profile', 'Register New Player', '', '', readError);
+  if (!s) return '<section class="pickup-panel"><h2>The queue is closed</h2><p>An organizer will open the next session.</p>' + register + '</section>';
   const allowed = !readError && (organizer || !s.paused);
   const upNext = snapshot.up_next;
   let summary = '';
@@ -222,7 +223,7 @@ function queue() {
     summary + '<div class="pickup-actions">' + action('next', 'Next Team', s.front, '', !allowed || !s.front || s.front_room !== 0) +
     (s.can_skip && s.front_room > 0 ? action('skip', 'Skip Team', s.front, '', !allowed) : '') +
     action('previous', 'Previous Team', s.undo, '', !allowed || !s.undo) +
-    (organizer ? action('add_team', 'Add empty team', '', '', !allowed) : '') + '</div></section>' +
+    (organizer ? action('add_team', 'Add empty team', '', '', !allowed) : register) + '</div></section>' +
     '<div class="pickup-grid">' + (upNext ? teamCard(upNext) : '') +
     snapshot.teams.filter(t => t.id !== upNext?.id).map(t => teamCard(t)).join('') + '</div>' +
     (s.total > 20 ? '<div class="pickup-pager">' + action('queue_page', 'Earlier teams', offset - 20, '', offset === 0) +
@@ -263,10 +264,9 @@ function organizerHeader() {
 }
 
 function directoryPanel() {
-  const title = view === 'requests' ? 'Player Requests' : organizer ? 'Player Directory' : 'Players';
+  const title = view === 'requests' ? 'Player Requests' : 'Player Directory';
   return '<section class="pickup-panel"><div class="pickup-heading"><h2>' + title + '</h2>' +
-    (view === 'players' ? action(organizer ? 'create_profile' : 'request_profile',
-      organizer ? 'Create player' : 'Register New Player', '', '', readError) : '') + '</div>' +
+    (view === 'players' ? action('create_profile', 'Create player', '', '', readError) : '') + '</div>' +
     searchBox('directory-search') + '<div id="directory-results"></div></section>';
 }
 
@@ -308,15 +308,13 @@ function render(force = false) {
   const active = document.activeElement;
   const activeData = out.contains(active) ? { ...active.dataset } : {};
   if (!force && $('directory-search') && ['players', 'requests'].includes(view)) {
-    if (organizer) {
-      const controls = sessionControls();
-      if (lastSessionControls !== controls) {
-        $('session-controls').outerHTML = controls;
-        lastSessionControls = controls;
-      }
-      const counter = out.querySelector('[data-view="requests"]');
-      if (counter) counter.textContent = 'Player Requests (' + snapshot.pending + ')';
+    const controls = sessionControls();
+    if (lastSessionControls !== controls) {
+      $('session-controls').outerHTML = controls;
+      lastSessionControls = controls;
     }
+    const counter = out.querySelector('[data-view="requests"]');
+    if (counter) counter.textContent = 'Player Requests (' + snapshot.pending + ')';
     return;
   }
   out.innerHTML = (organizer ? organizerHeader() : '') +
@@ -331,7 +329,7 @@ function render(force = false) {
 
 async function refreshDirectory() {
   if (!$('directory-results')) return;
-  const type = view === 'requests' ? 'requests' : organizer ? 'admin' : 'public';
+  const type = view === 'requests' ? 'requests' : 'admin';
   const stamp = JSON.stringify([type, pageSearch, pageOffset, snapshot?.directory_revision]);
   if (directoryInFlight === stamp || (directoryRead === stamp && $('directory-results').firstElementChild)) return;
   const generation = ++pageVersion;
@@ -354,11 +352,11 @@ async function refreshDirectory() {
         (p.active === false ? '<span class="pickup-tag">INACTIVE</span>' : '') +
         (p.similar?.length ? '<p class="muted">Similar names: ' + esc(p.similar.join(', ')) + '</p>' : '') +
         (p.same_pending_name ? '<p class="muted">Another pending request has the same name.</p>' : '') +
-        (organizer ? '<div class="pickup-actions">' + (type === 'requests'
+        '<div class="pickup-actions">' + (type === 'requests'
           ? action('approve_direct', 'Approve', p.id) + action('approve_profile', 'Edit and approve', p.id) +
             action('reject_profile', 'Reject', p.id)
           : action('edit_profile', 'Edit', p.id) + action('reset_pin', 'Reset PIN', p.id) +
-            action('active_profile', p.active ? 'Deactivate' : 'Reactivate', p.id, !p.active)) + '</div>' : '') + '</li>').join('') +
+            action('active_profile', p.active ? 'Deactivate' : 'Reactivate', p.id, !p.active)) + '</div></li>').join('') +
       '</ul>' + pager('directory_page', pageOffset, 40, rows.length > 40) : '<p>No matching players.</p>';
   } catch {
     if (generation === pageVersion && $('directory-results')) $('directory-results').textContent = 'Could not load players. Try searching again.';
@@ -433,10 +431,12 @@ function openDialog(name, id, extra) {
   const teamNumber = name === 'previous' ? s.undo_number : ['next','skip'].includes(name) ? s.front_number : null;
   $('fields').innerHTML = (text ? '<p class="pickup-help">' + esc(text) + '</p>' : '') +
     (teamNumber ? '<p><strong>' + teamLabel(teamNumber) + '</strong></p>' : '') +
-    (name === 'request_profile' ? '<p>Use your own name and choose a PIN. An organizer must approve your profile before you can sign up.</p>' : '') +
+    (name === 'request_profile' ? '<p>Use your own name and choose a PIN. If you enter a nickname, it will appear as your public name. An organizer must approve your profile before you can sign up.</p>' : '') +
     (profile ? profileFields(person, ['request_profile','create_profile'].includes(name)) : '') +
     (name === 'sub_override' ? '<p>Override the occupied-team distance rule for this substitute.</p>' : '') +
-    (queuePicker ? searchBox('selection-search') + '<div id="chosen" class="pickup-choice-count"></div><div id="choices"></div>' : '') +
+    (queuePicker ? searchBox('selection-search') + '<div id="chosen" class="pickup-choice-count"></div>' : '') +
+    (!organizer && signupModes.includes(name) ? action('request_profile', 'Register New Player') : '') +
+    (queuePicker ? '<div id="choices"></div>' : '') +
     (name === 'manage' ? '<div id="self-controls"></div>' : '') +
     (targetPicker ? '<div id="teams-choice"></div>' : '') +
     (pinChange ? pin('pin', name === 'shared_pin' ? 'New shared PIN' : 'New personal PIN') + pin('confirm_pin', 'Confirm new PIN') : '') +
@@ -445,7 +445,8 @@ function openDialog(name, id, extra) {
     name === 'join' ? 'Confirm signup' : name === 'end' ? 'Confirm end session' : 'Confirm';
   notice('form-message', '');
   $('submit-action').disabled = queuePicker || targetPicker;
-  dialog.showModal();
+  if (!dialog.open) dialog.showModal();
+  else $('fields').querySelector('[name="first"]')?.focus();
   if (queuePicker) void refreshChoices();
   if (targetPicker) void refreshTargets();
 }

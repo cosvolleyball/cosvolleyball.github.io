@@ -82,8 +82,9 @@ create function pg_temp.team(n integer) returns uuid language sql as $$
   select (t->>'id')::uuid from jsonb_array_elements(public.pickup_read()->'teams') t
   where (t->>'number')::integer=n
 $$;
-create function pg_temp.player(n integer) returns uuid language sql as $$
-  select (p->>'id')::uuid from jsonb_array_elements(public.pickup_directory('Fixture Number ' || lpad(n::text,2,'0'))) p limit 1
+-- Gameplay tests resolve fixture identities independently of public eligibility.
+create function pg_temp.player(n integer) returns uuid language sql security definer set search_path = '' as $$
+  select id from pickup_internal.players where first_name='Fixture' and last_name='Number ' || lpad(n::text,2,'0')
 $$;
 create function pg_temp.join_team(t uuid, a integer, b integer, token text default repeat('a',64))
 returns jsonb language sql as $$
@@ -119,9 +120,9 @@ do $$ begin
 exception when raise_exception then
   if sqlerrm <> 'Organizer access required.' then raise; end if;
 end $$;
-select pg_temp.require_success('request_profile','{"first":" Mia ","last":"Martinez","nickname":"M","pin":"0042"}');
-select pg_temp.require_success('request_profile','{"first":"Mia","last":"martinez","nickname":"m","pin":"1234"}',repeat('b',64));
-select pg_temp.expect(public.pickup_directory('Mia')='[]', 'pending request hidden');
+select pg_temp.require_success('request_profile','{"first":" Mia ","last":"Martinez","nickname":"Sky Box","pin":"0042"}');
+select pg_temp.require_success('request_profile','{"first":"Mia","last":"martinez","nickname":"sky box","pin":"1234"}',repeat('b',64));
+select pg_temp.expect(public.pickup_directory('Mia',0,'join',gen_random_uuid())='[]', 'picker requires a live team');
 select pg_temp.expect((public.pickup_read()->>'pending') is null, 'pending count hidden');
 select pg_temp.fail('request_profile','{"first":"Bad","last":"Pin","pin":"123"}',repeat('a',64),'four-digit');
 select pg_temp.account('authenticated','72222222-2222-4222-8222-222222222222');
@@ -132,27 +133,91 @@ select pg_temp.account('authenticated','71111111-1111-4111-8111-111111111111');
 select pg_temp.expect((public.pickup_read()->>'pending')::int=2, 'separate same-name requests are retained');
 select pg_temp.require_success('approve_profile',jsonb_build_object('request',(
   select p->'id' from jsonb_array_elements(public.pickup_directory('',0,'requests')) p
-  where p->>'name'='Mia Martinez (M)')));
-select pg_temp.expect(jsonb_array_length(public.pickup_directory('MIA'))=1, 'approval creates selectable profile');
+  where p->>'name'='Mia Martinez (Sky Box)')));
+select pg_temp.expect(jsonb_array_length(public.pickup_directory('MIA',0,'admin'))=1, 'approval creates a directory profile');
 select pg_temp.expect((public.pickup_read()->>'pending')::int=1, 'approval consumes only its pending request');
 select pg_temp.fail('approve_profile',jsonb_build_object('request',public.pickup_directory('',0,'requests')->0->'id'),
   repeat('a',64),'display name');
 select pg_temp.require_success('reject_profile',jsonb_build_object('request',public.pickup_directory('',0,'requests')->0->'id'));
-select pg_temp.fail('create_profile','{"first":"mia","last":"Martinez","nickname":"m","pin":"0009"}',repeat('a',64),'display name');
+select pg_temp.fail('create_profile','{"first":"mia","last":"Martinez","nickname":"sky box","pin":"0009"}',repeat('a',64),'display name');
 select pg_temp.require_success('create_profile','{"first":"Mia","last":"Martinez","pin":"0043"}');
-select pg_temp.expect(jsonb_array_length(public.pickup_directory('Mia'))=2, 'identical first and last name with a distinguishable nickname');
+select pg_temp.expect(jsonb_array_length(public.pickup_directory('Mia',0,'admin'))=2,
+  'identical first and last name with a distinguishable nickname');
+select pg_temp.expect(public.pickup_directory('Mia')='[]', 'legacy public listing is disabled');
 do $$ begin
   for i in 1..42 loop
     perform pg_temp.require_success('create_profile',jsonb_build_object(
       'first','Fixture','last','Number ' || lpad(i::text,2,'0'),'pin','0042'));
   end loop;
 end $$;
-select pg_temp.expect(jsonb_array_length(public.pickup_directory('Fixture'))=41
-  and jsonb_array_length(public.pickup_directory('Fixture',40))=2, 'directory pagination across 40');
+select pg_temp.expect(jsonb_array_length(public.pickup_directory('Fixture',0,'admin'))=41
+  and jsonb_array_length(public.pickup_directory('Fixture',40,'admin'))=2, 'directory pagination across 40');
 
 select pg_temp.require_success('start','{}',repeat('a',64),pg_temp.request_uuid());
 select pg_temp.expect(public.pickup_read()->'session'->>'total'='4','four initial placeholders');
 select pg_temp.fail('start','{}',repeat('c',64),'already running');
+
+savepoint player_privacy;
+do $$
+declare
+  owner text := repeat('a',64);
+  actor text := '71111111-1111-4111-8111-111111111111';
+  outsider text := '72222222-2222-4222-8222-222222222222';
+  team uuid := pg_temp.team(1);
+  player uuid;
+  substitute uuid;
+  rows jsonb;
+begin
+  perform pg_temp.require_success('create_profile','{"first":"Private","last":"Substitute","nickname":"High Five","pin":"0042"}');
+  perform pg_temp.fail('create_profile','{"first":"Other","last":"Person","nickname":"high five","pin":"0042"}',owner,'display name');
+  perform pg_temp.fail('create_profile','{"first":"High","last":"Five","pin":"0042"}',owner,'display name');
+  substitute := (public.pickup_directory('Private Substitute',0,'admin')->0->>'id')::uuid;
+  perform pg_temp.require_success('active_profile',jsonb_build_object('player',substitute,'active',false));
+  perform pg_temp.require_success('create_profile','{"first":"High","last":"Five","pin":"0042"}');
+  perform pg_temp.fail('active_profile',jsonb_build_object('player',substitute,'active',true),owner,'display name');
+  perform pg_temp.fail('edit_profile',jsonb_build_object(
+    'player',public.pickup_directory('High Five',0,'admin')->0->'id','first','Other','nickname','sky box'),owner,'display name');
+  perform pg_temp.require_success('active_profile',jsonb_build_object(
+    'player',public.pickup_directory('High Five',0,'admin')->0->'id','active',false));
+  perform pg_temp.require_success('active_profile',jsonb_build_object('player',substitute,'active',true));
+
+  perform pg_temp.account('authenticated',outsider);
+  begin
+    perform public.pickup_directory('',0,'admin');
+    raise exception 'Read unexpectedly succeeded';
+  exception when raise_exception then
+    if sqlerrm <> 'Organizer access required.' then raise; end if;
+  end;
+  perform pg_temp.account('anon');
+  perform pg_temp.expect(public.pickup_directory('Mia',0,'join',gen_random_uuid())='[]', 'invalid team cannot list profiles');
+  rows := public.pickup_directory('Mia',0,'join',team);
+  perform pg_temp.expect(jsonb_array_length(rows)=1 and rows->0->>'name'='Mia Martinez',
+    'legal-name search only finds the profile using that public name');
+  rows := public.pickup_directory('sky box',0,'join',team);
+  select (r->>'id')::uuid into player from jsonb_array_elements(rows) r where r->>'name'='Sky Box';
+  perform pg_temp.expect(rows @> jsonb_build_array(jsonb_build_object('id',player,'name','Sky Box'))
+    and ((select r from jsonb_array_elements(rows) r where r->>'name'='Sky Box')-'id'-'name')='{}',
+    'picker returns only the player ID and nickname');
+  perform pg_temp.require_success('join',jsonb_build_object('team',team,'players',jsonb_build_array(player)));
+  perform pg_temp.expect(public.pickup_directory('sky box',0,'join',team) @> jsonb_build_array(jsonb_build_object('id',player)) is false,
+    'a signed-up player cannot be selected again');
+  perform pg_temp.expect(public.pickup_directory('Private Substitute',0,'sub',team)='[]'
+    and public.pickup_directory('High Five',0,'sub',team)=jsonb_build_array(jsonb_build_object('id',substitute,'name','High Five')),
+    'substitute search uses the same public label');
+  perform pg_temp.require_success('sub',jsonb_build_object('team',team,'player',substitute));
+  perform pg_temp.expect(public.pickup_read()->'up_next'->'players' @> '[{"name":"Sky Box"},{"name":"High Five","sub":true}]'
+    and public.pickup_read(null,0,true)->'teams'->0->'players' @> '[{"name":"Sky Box"},{"name":"High Five","sub":true}]'
+    and public.pickup_owned(owner)->'rows' @> '[{"name":"Sky Box"},{"name":"High Five","sub":true}]'
+    and public.pickup_directory('High Five',0,'manage')->0->>'name'='High Five'
+    and public.pickup_directory('Private Substitute',0,'manage')='[]',
+    'queue, display, owned signups and signup management all use public labels');
+  perform pg_temp.account('authenticated',actor);
+  perform pg_temp.require_success('close');
+  perform pg_temp.account('anon');
+  perform pg_temp.expect(public.pickup_directory('',0,'join',pg_temp.team(2))='[]',
+    'closed regular registration does not return choices');
+end $$;
+rollback to savepoint player_privacy;
 
 select pg_temp.account('anon');
 select pg_temp.join_team(pg_temp.team(3),1,1);
@@ -253,7 +318,7 @@ select pg_temp.expect((select pickup_internal.check_pin('0123',pepper,pin_hash) 
   'shared PIN persists across sessions');
 select pg_temp.expect((select pickup_internal.check_pin('0042',s.pepper,c.pin_hash)
   from pickup_internal.players p join pickup_internal.credentials c on c.player_id=p.id
-  cross join pickup_internal.settings s where p.display_name='Mia Martinez (M)'),
+  cross join pickup_internal.settings s where p.display_name='Mia Martinez (Sky Box)'),
   'direct approval preserves the selected applicant credential');
 select pg_temp.expect((select bool_and(pin_hash like '$2a$10$%') from pickup_internal.credentials),
   'credentials use salted cost-10 bcrypt');
@@ -302,8 +367,9 @@ select pg_temp.expect(pg_temp.progress('skip')->>'ok'='true','organizer override
 select pg_temp.expect(public.pickup_read()->'session'->>'front_number'='7' and
   jsonb_array_length(public.pickup_read()->'up_next'->'players')=1,'skip cleared override substitute');
 select pg_temp.require_success('active_profile',jsonb_build_object('player',pg_temp.player(26),'active',false));
-select pg_temp.expect(pg_temp.team(7) is null and public.pickup_directory('Fixture Number 26')='[]',
-  'deactivating last regular player removes team and excludes profile from public directory');
+select pg_temp.expect(pg_temp.team(7) is null
+  and public.pickup_directory('Fixture Number 26',0,'admin')->0->'active'='false'::jsonb,
+  'deactivating last regular player removes team and retains the inactive profile');
 
 select pg_temp.require_success('close');
 select pg_temp.require_success('end','{"confirm":true}');
@@ -340,18 +406,17 @@ select pg_temp.expect(public.pickup_directory('Ace',0,'requests')->0->'similar'=
   'organizer sees similar requests when both surnames are absent');
 select pg_temp.require_success('approve_profile',
   jsonb_build_object('request',public.pickup_directory('Ace',0,'requests')->0->'id','last',''));
-select pg_temp.expect(public.pickup_directory('solo')->0->>'name'='Solo'
-  and public.pickup_directory('solo')->1->>'name'='Solo (Ace)'
-  and public.pickup_directory('ace')->0->>'name'='Solo (Ace)',
-  'nicknames distinguish and sort alongside a single-name profile');
+select pg_temp.expect(jsonb_array_length(public.pickup_directory('solo',0,'admin'))=2
+  and public.pickup_directory('ace',0,'admin')->0->>'name'='Solo (Ace)',
+  'the organizer directory shows both profiles and the complete names');
 select pg_temp.fail('create_profile','{"first":"SOLO","pin":"0042"}',repeat('e',64),'display name');
 select pg_temp.require_success('create_profile','{"first":"OneName","pin":"0042"}');
 select pg_temp.require_success('edit_profile',jsonb_build_object(
-  'player',public.pickup_directory('OneName')->0->'id','first','OneName','last','Family'));
+  'player',public.pickup_directory('OneName',0,'admin')->0->'id','first','OneName','last','Family'));
 select pg_temp.require_success('edit_profile',jsonb_build_object(
-  'player',public.pickup_directory('OneName')->0->'id','first','OneName','last',''));
-select pg_temp.expect(public.pickup_directory('OneName')->0->>'name'='OneName'
-  and public.pickup_directory('Family')='[]'::jsonb,
+  'player',public.pickup_directory('OneName',0,'admin')->0->'id','first','OneName','last',''));
+select pg_temp.expect(public.pickup_directory('OneName',0,'admin')->0->>'name'='OneName'
+  and public.pickup_directory('Family',0,'admin')='[]'::jsonb,
   'explicitly clearing a saved surname updates the label and directory search');
 
 -- Post-audit coverage uses explicit values captured at the time of review.
@@ -429,7 +494,7 @@ begin
   perform pg_temp.require_success('edit_profile',jsonb_build_object('player',person,'first','Fixture','version',1));
   perform pg_temp.require_success('edit_profile',old_edit,owner,edit_key);
   perform pg_temp.fail('edit_profile',old_edit,owner,'profile changed');
-  perform pg_temp.expect(public.pickup_directory('Fixture Number 01')->0->>'id'=person::text,
+  perform pg_temp.expect(public.pickup_directory('Fixture Number 01',0,'admin')->0->>'id'=person::text,
     'H2 a replayed edit preserves the later profile');
   old_deactivate := jsonb_build_object('player',person,'active',false,'version',2,
     'revision',public.pickup_read()->'session'->'revision');
