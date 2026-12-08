@@ -7,7 +7,8 @@ The COS main site links to Pickup. The feature is at `/pickup/`, with organizer 
 ## Database and rollout
 
 - `migrations/20261207000001_open_gym.sql` is a single additive transaction. It creates a private schema with RLS enabled, three explicitly granted RPCs, and feature-specific tables and indexes. It uses the existing `public.organizers` membership, pgcrypto functions in the `extensions` schema and Supabase Realtime broadcast. It does not require an Auth setting, exposed schema, extension installation or legacy data backfill on the current COS database.
-- Each queue or profile operation takes the same lock before checking authorization, capacity, membership and session state. Queue request receipts are deleted with the session. Next, Skip, Previous and destructive team edits check the expected queue revision. The browser reuses its request ID when retrying an unchanged operation in the same dialog.
+- Each queue or profile operation takes the same lock before checking authorization, capacity, membership and session state. End, Next, Skip, Previous and destructive team edits check the reviewed queue revision. Leave, Transfer and substitute withdrawal check the exact signup. Profile edits, PIN resets and availability changes check the reviewed profile version. Deactivation also checks the reviewed session and queue revision.
+- Queue request receipts are deleted with the session. Start and profile operations use UUIDv7 request IDs and keyed digests that expire after 24 hours. They survive session cleanup and request rejection without keeping personal details or attendance history. Clients send the same action and ID when the outcome is uncertain. Tabs open during rollout must reload to use the new guard fields.
 - Personal and shared PINs use cost-10 bcrypt with individual salts and a random server-held pepper. Login is required for organizer functions. Browser ownership uses a separate random 256-bit token whose SHA-256 digest is the only stored copy on the server. Public broadcasts contain only an invalidation event. Public views refresh on reconnect and fall back to polling.
 - Incorrect PIN attempts are capped at eight per target or browser and 100 across the feature per ten-minute window. Total verification work is also limited. Profile requests and public queue mutations have separate caps. An organizer can do queue work without the shared PIN and reset credentials when needed.
 - Before an approved release, confirm the branch, review the isolated results and verify that the production branch still matches the tested baseline. Run `preflight.sql` read-only on production. Capture a recoverable baseline for affected object definitions and existing grants if the production configuration has changed. No migration or deployment is authorized by this handoff.
@@ -21,6 +22,7 @@ Use a disposable PostgreSQL 17 Supabase-compatible fixture with pgcrypto install
     psql -v ON_ERROR_STOP=1 -f db/pickup/preflight.sql
     psql -v ON_ERROR_STOP=1 -f db/pickup/migrations/20261207000001_open_gym.sql
     psql -v ON_ERROR_STOP=1 -f db/pickup/migrations/20261208000436_open_gym_optional_last_name.sql
+    psql -v ON_ERROR_STOP=1 -f db/pickup/migrations/20261208060000_open_gym_post_audit.sql
     psql -v ON_ERROR_STOP=1 -f db/pickup/tests/queue.sql
     PICKUP_TEST_DATABASE=pickup_dev python3 db/pickup/tests/concurrency.py
     npm ci --prefix tests
