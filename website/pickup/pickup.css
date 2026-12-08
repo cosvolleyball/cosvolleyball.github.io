@@ -59,16 +59,18 @@
 [data-mode="display"] { background: var(--deep); color: white; overflow: hidden }
 [data-mode="display"] .pickup-main { width: 100%; max-width: none; padding: 2.1vh 2.5vw }
 [data-mode="display"] h1 { font-size: clamp(1.6rem, 5vh, 4rem) }
-[data-mode="display"] #pickup-content { display: grid; grid-template-rows: 1fr 1fr; height: 79vh; min-height: 0; gap: 1.3vh }
+[data-mode="display"] #pickup-content { display: grid; grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); height: 79vh; min-height: 0; gap: 1.3vh }
 [data-mode="display"] .pickup-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; min-height: 0 }
-[data-mode="display"] .pickup-team { color: white; background: #103a53; border-color: #39647d; padding: 1.6vh 1.3vw; overflow: hidden }
+[data-mode="display"] .pickup-team { color: white; background: #103a53; border-color: #39647d; padding: 1.6vh 1.3vw; overflow: hidden;
+  display: grid; grid-template-rows: auto auto minmax(0, 1fr) }
 [data-mode="display"] .pickup-team[data-front="true"] { border-color: var(--cyan); background: #0b485c }
 [data-mode="display"] .pickup-team .muted { color: #d5ecf1 }
 [data-mode="display"] .pickup-team h3 { font-size: clamp(1rem, 3.6vh, 3.4rem) }
-[data-mode="display"] .pickup-roster { display: grid; gap: .5vh; grid-template-rows: repeat(6, minmax(0, 1fr)) }
+[data-mode="display"] .pickup-roster { display: grid; gap: .5vh; grid-template-rows: repeat(6, minmax(0, 1fr)); min-height: 0 }
 [data-mode="display"] [data-front="true"] .pickup-roster { grid-template: repeat(3,minmax(0,1fr)) / repeat(2,minmax(0,1fr)); column-gap: 2vw }
 [data-mode="display"] .pickup-roster li { border-color: #49697e; padding: 0; font-size: clamp(.7rem, 2.55vh, 2.1rem);
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.12 }
+  min-width: 0; min-height: 0; line-height: 1.12 }
+[data-mode="display"] .pickup-player-name { display: block; line-height: inherit }
 [data-mode="display"] [data-front="true"] .pickup-roster li { font-size: clamp(.9rem, 3.5vh, 2.8rem) }
 [data-mode="display"] .pickup-message { background: var(--navy); color: white; margin: .2rem 0 }
 @media (max-width: 600px) {

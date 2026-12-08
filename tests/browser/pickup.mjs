@@ -69,7 +69,7 @@ async function handle(req, res) {
     json(res, 204);
     return;
   }
-  const route = path.match(/^\/rest\/v1\/rpc\/pickup_(read|action|directory)$/);
+  const route = path.match(/^\/rest\/v1\/rpc\/pickup_(read|action|directory|owned|signup_status)$/);
   if (req.method === "POST" && route) {
     const args = JSON.parse(await body(req));
     const uid = authIds.get(req.headers.authorization?.replace(/^Bearer /, "")) ?? "";
@@ -77,9 +77,12 @@ async function handle(req, res) {
     const columns = {
       read: ["p_browser","p_offset","p_display"],
       directory: ["p_search","p_offset","p_mode","p_team"],
+      owned: ["p_browser","p_offset"],
+      signup_status: ["p_team","p_mode","p_players"],
       action: ["p_action","p_session_id","p_request_id","p_browser","p_payload"]
     }[route[1]];
-    const values = columns.map(col => literal(col === "p_payload" ? JSON.stringify(args[col]) : args[col])).join(", ");
+    const values = columns.map(col => literal(col === "p_payload" ? JSON.stringify(args[col]) :
+      col === "p_players" ? "{" + args[col].join(",") + "}" : args[col])).join(", ");
     try {
       const result = JSON.parse(await sql("set role " + role + "; set request.jwt.claim.sub=" + literal(uid) +
         "; select public.pickup_" + route[1] + "(" + values + ")"));
@@ -187,6 +190,10 @@ try {
   const errors = [];
   for (const p of [mobile, dashboard, tv]) p.on("pageerror", err => errors.push(err.message));
 
+  const mobileReads = [];
+  mobile.on("request", req => {
+    if (/\/rpc\/pickup_(owned|directory)$/.test(req.url())) mobileReads.push(new URL(req.url()).pathname);
+  });
   await mobile.goto(origin + "/");
   assert.equal(await mobile.getByRole("link",{name:"Pickup",exact:true}).getAttribute("href"), "./pickup/");
   await mobile.getByRole("link",{name:"Pickup",exact:true}).click();
@@ -223,14 +230,18 @@ try {
   await confirm(mobile,"Send request");
   await waitText(mobile,"#form-message","PINs must match");
   await profile.getByLabel("Confirm personal PIN").fill("0031");
+  const readsBeforeRequest = mobileReads.length;
   await confirm(mobile,"Send request");
   await waitText(mobile,"#pickup-message","Request sent");
   await button(dashboard,"Player Requests (1)").click();
   await waitText(dashboard,"#directory-results","Mobile");
   await button(dashboard,"Approve").click();
-  assert.equal(await modal(dashboard).getByLabel("Last name (optional)").inputValue(),"");
-  await confirm(dashboard);
   await button(dashboard,"Player Requests (0)").waitFor();
+  assert.equal(await modal(dashboard).isVisible(),false);
+  // Public intake itself does not change the approved directory. Organizer approval does.
+  const directoryReads = mobileReads.slice(readsBeforeRequest);
+  assert.ok(directoryReads.length <= 1, directoryReads);
+  assert.equal(receipts.filter(r => r.action === "approve_profile").length,1);
   await button(dashboard,"Player Directory").click();
   await dashboard.getByLabel("Search by name or nickname").fill("Mobile");
   await dashboard.locator("#directory-results li").filter({hasText:"Mobile"}).getByRole("button",{name:"Edit",exact:true}).click();
@@ -241,6 +252,23 @@ try {
   await modal(dashboard).getByLabel("Last name (optional)").fill("");
   await confirm(dashboard);
   await dashboard.locator('#directory-results').getByText("Mobile",{exact:true}).waitFor();
+
+  await button(mobile,"Register New Player").click();
+  await profile.getByLabel("First name").fill("Mobile");
+  await profile.getByLabel("Personal PIN",{exact:true}).fill("0036");
+  await profile.getByLabel("Confirm personal PIN").fill("0036");
+  await confirm(mobile,"Send request");
+  await waitText(mobile,"#pickup-message","Request sent");
+  await button(dashboard,"Player Requests (1)").click();
+  await waitText(dashboard,"#directory-results","Similar names: Mobile");
+  await button(dashboard,"Approve").click();
+  await waitText(dashboard,"#pickup-message","Add a distinguishing nickname");
+  assert.equal(await modal(dashboard).isVisible(),false);
+  await button(dashboard,"Edit and approve").click();
+  await modal(dashboard).getByLabel("Nickname (optional)").fill("Test nickname");
+  assert.equal(await modal(dashboard).locator("input[type=password]").count(),0);
+  await confirm(dashboard);
+  await button(dashboard,"Player Requests (0)").waitFor();
 
   await button(mobile,"Queue").click();
   const team = mobile.locator("article").filter({ has:mobile.getByRole("heading",{name:"Team 3",exact:true}) });
@@ -270,8 +298,10 @@ try {
   assert.equal(joins.length,2);
   assert.equal(joins[0].id,joins[1].id);
   await waitText(tv,"#pickup-content","Browser Player 02",3000);
+  assert.ok(!mobileReads.some(path => path.endsWith("pickup_owned")));
   await button(mobile,"My Signups").click();
   await waitText(mobile,"#pickup-content","Browser Player 02");
+  assert.ok(mobileReads.some(path => path.endsWith("pickup_owned")));
   assert.equal(await button(mobile,"Leave team").count(),2);
   assert.ok(await withinWidth(mobile));
 
@@ -281,6 +311,8 @@ try {
   await button(other,"Manage a signup with a personal PIN").click();
   await modal(other).getByRole("radio",{name:"Browser Player 01",exact:true}).check();
   await modal(other).getByLabel("Action").selectOption("move");
+  await modal(other).locator("#target-team").waitFor();
+  assert.equal(await modal(other).locator("#target-team option").filter({hasText:/^Team 3 ·/}).count(),0);
   await modal(other).locator("#target-team").selectOption({label:"Team 1 · 6 open"});
   await modal(other).getByLabel("Your personal PIN").fill("0042");
   await confirm(other);
@@ -337,11 +369,69 @@ try {
   await waitText(tv,"#pickup-content","Up Next · Team 3",3000);
   await button(mobile,"Previous Team").click();
   await modal(mobile).getByLabel("Shared Open Gym PIN").fill("6789");
+  broadcasts = false;
+  await button(dashboard,"Add empty team").click();
+  await confirm(dashboard);
+  await modal(dashboard).waitFor({state:"hidden"});
+  await confirm(mobile);
+  await waitText(mobile,"#form-message","current target is Team 1");
+  assert.equal(await modal(mobile).getByRole("button",{name:"Confirm",exact:true}).isDisabled(),true);
+  await mobile.keyboard.press("Escape");
+  await button(mobile,"Previous Team").click();
+  await modal(mobile).getByLabel("Shared Open Gym PIN").fill("6789");
+  broadcasts = true;
   await confirm(mobile);
   await waitText(tv,"#pickup-content","Up Next · Team 1",3000);
 
+  // With one place left, preserve the two still-eligible choices and require
+  // the player to remove one. A server conflict exercises the same refresh.
+  const team3 = mobile.locator("article").filter({ has:mobile.getByRole("heading",{name:"Team 3",exact:true}) });
+  await team3.getByRole("button",{name:"Add players"}).click();
+  await modal(mobile).getByRole("checkbox",{name:"Browser Player 10",exact:true}).check();
+  await modal(mobile).getByRole("checkbox",{name:"Browser Player 11",exact:true}).check();
+  broadcasts = false;
+  await addPlayers("Team 3",[12,13,14,15]);
+  await confirm(mobile,"Confirm signup");
+  await waitText(mobile,"#chosen","2 of 1 selected");
+  assert.equal(await modal(mobile).getByRole("button",{name:"Confirm signup",exact:true}).isDisabled(),true);
+  await button(mobile,"Remove Browser Player 11").click();
+  broadcasts = true;
+  await confirm(mobile,"Confirm signup");
+  await waitText(mobile,"#pickup-message","Signup saved");
+  await addPlayers("Team 4",[11,16,17,18,19]);
+  await addPlayers("Team 5",[20,21,22,23,24]);
+  await sql("update pickup_internal.players set first_name=repeat('W',59)||right(last_name,1), " +
+    "last_name=repeat('M',58)||last_name, nickname=repeat('W',58)||last_name " +
+    "where first_name='Browser Player';");
+  broadcast();
+  await waitText(tv,"#pickup-content","WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
+  await tv.waitForFunction(() => {
+    const cards = [...document.querySelectorAll("article.pickup-team")];
+    return cards.length === 4 && cards.every(card => {
+      const rows = [...card.querySelectorAll(".pickup-roster li")];
+      return rows.length === 6 && rows.every(row => {
+        const name = row.firstElementChild;
+        const bounds = name.getBoundingClientRect();
+        const cardBounds = card.getBoundingClientRect();
+        return bounds.bottom <= cardBounds.bottom && bounds.right <= cardBounds.right &&
+          name.scrollHeight <= row.clientHeight && name.scrollWidth <= row.clientWidth;
+      });
+    });
+  });
+
   await button(dashboard,"Close registrations").click();
   await confirm(dashboard);
+  await button(dashboard,"End session").click();
+  const organizerTwo = await context({ viewport:{width:1280,height:800} });
+  await organizerTwo.goto(origin + "/pickup/organizer/");
+  await login(organizerTwo,"organizer@example.test");
+  await button(organizerTwo,"Reopen registrations").click();
+  await confirm(organizerTwo);
+  await button(organizerTwo,"Close registrations").click();
+  await confirm(organizerTwo);
+  await waitText(dashboard,"#form-message","The queue changed");
+  assert.equal(await modal(dashboard).getByRole("button",{name:"Confirm end session",exact:true}).isDisabled(),true);
+  await dashboard.keyboard.press("Escape");
   await button(dashboard,"End session").click();
   await confirm(dashboard,"Confirm end session");
   await waitText(dashboard,"#session-status","No active session");
@@ -354,7 +444,7 @@ try {
   server.close();
   await sql("delete from pickup_internal.sessions; delete from pickup_internal.limits; "
     + "delete from pickup_internal.requests where first_name='Mobile'; "
-    + "delete from pickup_internal.players where first_name in ('Browser Player','Mobile','<img src=x onerror=alert(1)>'); "
+    + "delete from pickup_internal.players where first_name in ('Browser Player','Mobile','<img src=x onerror=alert(1)>') or first_name like 'WWWWWWWW%'; "
     + "delete from public.organizers where user_id=" + literal(adminId) + "; "
     + "delete from auth.users where id in (" + literal(adminId) + "," + literal(strangerId) + ");");
 }

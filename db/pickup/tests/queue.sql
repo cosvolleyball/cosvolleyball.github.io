@@ -11,15 +11,40 @@ begin
 end
 $$;
 
+create function pg_temp.request_uuid(age interval default interval '0') returns uuid language sql as $$
+  select (substr(ms,1,8) || '-' || substr(ms,9) || '-7' || substr(gen_random_uuid()::text,16))::uuid
+  from (select lpad(to_hex(floor(extract(epoch from clock_timestamp()-age)*1000)::bigint),12,'0') as ms) x
+$$;
+
 create function pg_temp.act(verb text, payload jsonb default '{}', token text default repeat('a',64),
-  request_key uuid default gen_random_uuid(), sid uuid default null)
-returns jsonb language sql as $$
-  select public.pickup_action(verb,coalesce(sid,(public.pickup_read()->'session'->>'id')::uuid),
-    request_key,token,payload)
+  request_key uuid default pg_temp.request_uuid(), sid uuid default null)
+returns jsonb language plpgsql as $$
+declare
+  state jsonb := public.pickup_read()->'session';
+  old_signup jsonb;
+begin
+  if verb in ('end','active_profile') and not (payload ? 'revision') then
+    payload := payload || jsonb_build_object('revision',state->'revision');
+  end if;
+  if verb in ('edit_profile','active_profile','reset_pin') and not (payload ? 'version') then
+    select p into old_signup from generate_series(0,80,40) page,
+      lateral jsonb_array_elements(public.pickup_directory('',page,'admin')) p
+      where p->'id'=payload->'player';
+    payload := payload || jsonb_build_object('version',old_signup->'version');
+  end if;
+  if verb in ('leave','move','withdraw_sub') and not (payload ? 'membership') then
+    select p into old_signup from jsonb_array_elements(public.pickup_directory('',0,'manage')) p
+      where p->'id'=payload->'player';
+    payload := payload || jsonb_build_object('membership',old_signup->
+      case when verb='withdraw_sub' then 'sub_membership' else 'membership' end);
+  end if;
+  return public.pickup_action(verb,case when verb='start' then sid else coalesce(sid,(state->>'id')::uuid) end,
+    request_key,token,payload);
+end
 $$;
 
 create function pg_temp.require_success(verb text, payload jsonb default '{}', token text default repeat('a',64),
-  request_key uuid default gen_random_uuid(), sid uuid default null)
+  request_key uuid default pg_temp.request_uuid(), sid uuid default null)
 returns jsonb language plpgsql as $$
 declare result jsonb;
 begin
@@ -35,7 +60,7 @@ returns void language plpgsql as $$
 declare result jsonb;
 begin
   begin
-    result := pg_temp.act(verb,payload,token,gen_random_uuid(),sid);
+    result := pg_temp.act(verb,payload,token,pg_temp.request_uuid(),sid);
   exception when raise_exception then
     result := jsonb_build_object('ok',false,'error',sqlerrm);
   end;
@@ -104,10 +129,15 @@ select pg_temp.fail('create_profile','{"first":"Not","last":"Organizer","pin":"1
 select pg_temp.fail('shared_pin','{"pin":"0012"}',repeat('a',64),'Organizer');
 select pg_temp.expect(not has_schema_privilege('pickup_internal','USAGE'), 'non-organizer schema access denied');
 select pg_temp.account('authenticated','71111111-1111-4111-8111-111111111111');
-select pg_temp.expect((public.pickup_read()->>'pending')::int=1, 'only one request retained for the same display name');
-select pg_temp.require_success('approve_profile',jsonb_build_object('request',public.pickup_directory('',0,'requests',null)->0->'id'));
+select pg_temp.expect((public.pickup_read()->>'pending')::int=2, 'separate same-name requests are retained');
+select pg_temp.require_success('approve_profile',jsonb_build_object('request',(
+  select p->'id' from jsonb_array_elements(public.pickup_directory('',0,'requests')) p
+  where p->>'name'='Mia Martinez (M)')));
 select pg_temp.expect(jsonb_array_length(public.pickup_directory('MIA'))=1, 'approval creates selectable profile');
-select pg_temp.expect((public.pickup_read()->>'pending')::int=0, 'approval consumes pending request');
+select pg_temp.expect((public.pickup_read()->>'pending')::int=1, 'approval consumes only its pending request');
+select pg_temp.fail('approve_profile',jsonb_build_object('request',public.pickup_directory('',0,'requests')->0->'id'),
+  repeat('a',64),'display name');
+select pg_temp.require_success('reject_profile',jsonb_build_object('request',public.pickup_directory('',0,'requests')->0->'id'));
 select pg_temp.fail('create_profile','{"first":"mia","last":"Martinez","nickname":"m","pin":"0009"}',repeat('a',64),'display name');
 select pg_temp.require_success('create_profile','{"first":"Mia","last":"Martinez","pin":"0043"}');
 select pg_temp.expect(jsonb_array_length(public.pickup_directory('Mia'))=2, 'identical first and last name with a distinguishable nickname');
@@ -120,7 +150,7 @@ end $$;
 select pg_temp.expect(jsonb_array_length(public.pickup_directory('Fixture'))=41
   and jsonb_array_length(public.pickup_directory('Fixture',40))=2, 'directory pagination across 40');
 
-select pg_temp.require_success('start','{}',repeat('a',64),'73333333-3333-4333-8333-333333333333');
+select pg_temp.require_success('start','{}',repeat('a',64),pg_temp.request_uuid());
 select pg_temp.expect(public.pickup_read()->'session'->>'total'='4','four initial placeholders');
 select pg_temp.fail('start','{}',repeat('c',64),'already running');
 
@@ -128,7 +158,7 @@ select pg_temp.account('anon');
 select pg_temp.join_team(pg_temp.team(3),1,1);
 select pg_temp.expect(public.pickup_read()->'session'->>'front_number'='3' and
   public.pickup_read()->'session'->>'total'='7','later team retains preceding empty placeholders and four tails');
-select pg_temp.expect(public.pickup_read('invalid')->'mine'='[]','invalid ownership token claims nothing');
+select pg_temp.expect(public.pickup_owned('invalid')->'rows'='[]','invalid ownership token claims nothing');
 select pg_temp.fail('join',jsonb_build_object('team',pg_temp.team(1),'players',jsonb_build_array(pg_temp.player(2),pg_temp.player(1))),
   repeat('a',64),'Nobody was added');
 select pg_temp.expect(public.pickup_read()->'session'->>'occupied'='1','conflict rolls back whole group');
@@ -140,14 +170,14 @@ select pg_temp.expect(pg_temp.progress('skip','6789',repeat('c',64))->>'ok'='fal
 select pg_temp.require_success('sub',jsonb_build_object('team',pg_temp.team(3),'player',pg_temp.player(2)),repeat('b',64));
 select pg_temp.expect(pg_temp.progress('skip')->>'ok'='true','forming browser can skip incomplete team');
 select pg_temp.expect(public.pickup_read()->'session'->>'front_number'='4','skip moves behind next occupied');
-select pg_temp.expect(jsonb_array_length(public.pickup_read(repeat('b',64))->'mine')=2,'skip clears sub while regular signup remains');
+select pg_temp.expect(jsonb_array_length(public.pickup_owned(repeat('b',64))->'rows')=2,'skip clears sub while regular signup remains');
 select pg_temp.fail('move',jsonb_build_object('player',pg_temp.player(2),'from_team',pg_temp.team(4),'team',pg_temp.team(3),'pin','0000'),
   repeat('c',64),'incorrect');
 select pg_temp.require_success('move',jsonb_build_object('player',pg_temp.player(2),'from_team',pg_temp.team(4),'team',pg_temp.team(3),'pin','0042'),repeat('c',64));
-select pg_temp.expect(jsonb_array_length(public.pickup_read(repeat('b',64))->'mine')=1 and
-  jsonb_array_length(public.pickup_read(repeat('c',64))->'mine')=1,'personal PIN transfer moves just one ownership');
+select pg_temp.expect(jsonb_array_length(public.pickup_owned(repeat('b',64))->'rows')=1 and
+  jsonb_array_length(public.pickup_owned(repeat('c',64))->'rows')=1,'personal PIN transfer moves just one ownership');
 select pg_temp.fail('leave',jsonb_build_object('player',pg_temp.player(2),'from_team',pg_temp.team(4)),
-  repeat('c',64),'signup moved');
+  repeat('c',64),'signup changed');
 
 select pg_temp.account('authenticated','71111111-1111-4111-8111-111111111111');
 select pg_temp.require_success('close');
@@ -174,12 +204,12 @@ select pg_temp.expect(jsonb_array_length(public.pickup_read(null,0,true)->'teams
 select pg_temp.expect(pg_temp.progress('next')->>'ok'='true','call full roster, including a substitute');
 select pg_temp.expect(public.pickup_read()->'session'->>'calls'='1' and pg_temp.team(1) is null
   and pg_temp.team(2) is null and pg_temp.team(3) is not null,'call drops only leading placeholders and called team');
-select pg_temp.expect((public.pickup_read(repeat('a',64))->'mine'->0->>'id')::uuid=pg_temp.player(1),'called substitute retains original signup');
+select pg_temp.expect((public.pickup_owned(repeat('a',64))->'rows'->0->>'id')::uuid=pg_temp.player(1),'called substitute retains original signup');
 select pg_temp.fail('sub',jsonb_build_object('team',pg_temp.team(3),'player',pg_temp.player(5)),repeat('c',64),'eligible');
 select pg_temp.expect(pg_temp.progress('previous')->>'ok'='true','undo restores call, cooldown and ownership');
 select pg_temp.expect(pg_temp.progress('previous')->>'ok'='false','undo consumed');
 select pg_temp.expect(pg_temp.team(4) is not null and public.pickup_read()->'session'->>'calls'='0','undo does not resurrect discarded placeholders');
-select pg_temp.expect(jsonb_array_length(public.pickup_read(repeat('c',64))->'mine')=1,'undo restored source signup ownership');
+select pg_temp.expect(jsonb_array_length(public.pickup_owned(repeat('c',64))->'rows')=1,'undo restored source signup ownership');
 select pg_temp.expect(pg_temp.progress('next')->>'ok'='true','call restored team');
 select pg_temp.join_team(pg_temp.team(3),8,12);
 select pg_temp.expect(pg_temp.progress('next')->>'ok'='true','one more successful call releases earlier cooldown');
@@ -221,6 +251,10 @@ select pg_temp.expect((select count(*)=1 from pickup_internal.sessions) and
   not exists(select 1 from pickup_internal.receipts), 'session cascade removes temporary history');
 select pg_temp.expect((select pickup_internal.check_pin('0123',pepper,pin_hash) from pickup_internal.settings),
   'shared PIN persists across sessions');
+select pg_temp.expect((select pickup_internal.check_pin('0042',s.pepper,c.pin_hash)
+  from pickup_internal.players p join pickup_internal.credentials c on c.player_id=p.id
+  cross join pickup_internal.settings s where p.display_name='Mia Martinez (M)'),
+  'direct approval preserves the selected applicant credential');
 select pg_temp.expect((select bool_and(pin_hash like '$2a$10$%') from pickup_internal.credentials),
   'credentials use salted cost-10 bcrypt');
 select pg_temp.expect((select count(distinct pin_hash)=count(*) from pickup_internal.credentials),
@@ -294,10 +328,11 @@ select pg_temp.require_success('request_profile','{"first":"Solo","last":"  ","p
 select pg_temp.require_success('request_profile','{"first":"solo","last":null,"pin":"0042"}',repeat('e',64));
 select pg_temp.require_success('request_profile','{"first":"Solo","nickname":"Ace","pin":"0042"}',repeat('e',64));
 select pg_temp.account('authenticated','71111111-1111-4111-8111-111111111111');
-select pg_temp.expect(jsonb_array_length(public.pickup_directory('Solo',0,'requests'))=2,
-  'blank, omitted and null surnames follow the same duplicate check');
+select pg_temp.expect(jsonb_array_length(public.pickup_directory('Solo',0,'requests'))=3,
+  'blank, omitted and null surnames preserve separate requests');
 select pg_temp.require_success('approve_profile',
-  jsonb_build_object('request',public.pickup_directory('Solo',0,'requests')->0->'id'));
+  jsonb_build_object('request',(select p->'id' from jsonb_array_elements(public.pickup_directory('Solo',0,'requests')) p
+    where p->>'name'='Solo')));
 select pg_temp.expect(public.pickup_directory('SOLO',0,'admin')->0->>'name'='Solo'
   and public.pickup_directory('Solo',0,'admin')->0->'last_name'='null'::jsonb,
   'single-name approval stores null and generates a clean searchable label');
@@ -318,6 +353,110 @@ select pg_temp.require_success('edit_profile',jsonb_build_object(
 select pg_temp.expect(public.pickup_directory('OneName')->0->>'name'='OneName'
   and public.pickup_directory('Family')='[]'::jsonb,
   'explicitly clearing a saved surname updates the label and directory search');
+
+-- Post-audit coverage uses explicit values captured at the time of review.
+do $$
+declare
+  owner text := repeat('a',64);
+  other text := repeat('b',64);
+  actor text := '71111111-1111-4111-8111-111111111111';
+  person uuid := pg_temp.player(1);
+  sid uuid := (public.pickup_read()->'session'->>'id')::uuid;
+  original jsonb;
+  command jsonb;
+  old_edit jsonb;
+  old_deactivate jsonb;
+  old_end jsonb;
+  reviewed_session uuid := sid;
+  profile_request jsonb := '{"first":"Replay Fixture","pin":"0082"}';
+  pid uuid;
+  regular_team uuid := pg_temp.team(1);
+  other_team uuid := pg_temp.team(2);
+  old_request uuid := pg_temp.request_uuid();
+  start_key uuid := pg_temp.request_uuid();
+  edit_key uuid := pg_temp.request_uuid();
+  deactivate_key uuid := pg_temp.request_uuid();
+begin
+  perform pg_temp.require_success('close');
+  old_end := jsonb_build_object('confirm',true,'revision',public.pickup_read()->'session'->'revision');
+  perform pg_temp.require_success('reopen');
+  perform pg_temp.account('anon');
+  perform pg_temp.join_team(regular_team,1,2);
+  perform pg_temp.account('authenticated',actor);
+  perform pg_temp.require_success('close');
+  perform pg_temp.fail('end',old_end,owner,'queue changed');
+  perform pg_temp.expect(jsonb_array_length(public.pickup_read()->'up_next'->'players')=2,
+    'H1 stale End preserves newer registrations');
+  perform pg_temp.require_success('reopen');
+
+  perform pg_temp.account('anon');
+  original := public.pickup_owned(owner)->'rows'->0;
+  command := jsonb_build_object('from_team',regular_team,'player',person,'membership',original->'membership');
+  perform pg_temp.require_success('leave',command);
+  perform pg_temp.join_team(regular_team,1,1);
+  perform pg_temp.fail('leave',command,owner,'signup changed');
+  perform pg_temp.fail('move',command || jsonb_build_object('team',other_team,'pin','0042'),other,'signup changed');
+  perform pg_temp.require_success('sub',jsonb_build_object('team',regular_team,'player',pg_temp.player(3)));
+  select p into original from jsonb_array_elements(public.pickup_owned(owner)->'rows') p where (p->>'sub')::boolean;
+  command := jsonb_build_object('from_team',regular_team,'player',pg_temp.player(3),'membership',original->'membership');
+  perform pg_temp.require_success('withdraw_sub',command);
+  perform pg_temp.require_success('sub',jsonb_build_object('team',regular_team,'player',pg_temp.player(3)));
+  perform pg_temp.fail('withdraw_sub',command,owner,'signup changed');
+  perform pg_temp.expect(jsonb_array_length(public.pickup_read()->'up_next'->'players')=3,
+    'M2 replacement regular and substitute signups remain');
+  perform pg_temp.expect(public.pickup_signup_status(regular_team,'join',array[person,pg_temp.player(4)])->'eligible'
+    =jsonb_build_array(pg_temp.player(4)), 'M4 chosen IDs are reconciled against current availability');
+  perform pg_temp.require_success('request_profile',profile_request,other,old_request);
+
+  perform pg_temp.account('authenticated',actor);
+  pid := (public.pickup_directory('Replay Fixture',0,'requests')->0->>'id')::uuid;
+  perform pg_temp.require_success('reject_profile',jsonb_build_object('request',pid));
+  perform pg_temp.require_success('request_profile',profile_request,other,old_request);
+  perform pg_temp.expect(public.pickup_directory('Replay Fixture',0,'requests')='[]',
+    'M1 completed request replay does not recreate a rejected request');
+  begin
+    perform pg_temp.act('request_profile',profile_request,other,pg_temp.request_uuid(interval '25 hours'));
+    raise exception 'Expired operation was accepted';
+  exception when raise_exception then
+    if sqlerrm not like '%retry window%' then raise; end if;
+  end;
+  perform pg_temp.require_success('request_profile',profile_request,other);
+  perform pg_temp.expect(jsonb_array_length(public.pickup_directory('Replay Fixture',0,'requests'))=1,
+    'M1 a deliberate new submission still reaches review');
+
+  old_edit := jsonb_build_object('player',person,'first','Temporary','version',0);
+  perform pg_temp.require_success('edit_profile',old_edit,owner,edit_key);
+  perform pg_temp.require_success('edit_profile',jsonb_build_object('player',person,'first','Fixture','version',1));
+  perform pg_temp.require_success('edit_profile',old_edit,owner,edit_key);
+  perform pg_temp.fail('edit_profile',old_edit,owner,'profile changed');
+  perform pg_temp.expect(public.pickup_directory('Fixture Number 01')->0->>'id'=person::text,
+    'H2 a replayed edit preserves the later profile');
+  old_deactivate := jsonb_build_object('player',person,'active',false,'version',2,
+    'revision',public.pickup_read()->'session'->'revision');
+  perform pg_temp.require_success('active_profile',old_deactivate,owner,deactivate_key,sid);
+  perform pg_temp.require_success('active_profile',jsonb_build_object('player',person,'active',true,'version',3));
+  perform pg_temp.require_success('close');
+  perform pg_temp.require_success('end','{"confirm":true}');
+  sid := (pg_temp.require_success('start','{}',owner,start_key)->>'session')::uuid;
+  perform pg_temp.join_team(pg_temp.team(1),1,6);
+  perform pg_temp.require_success('active_profile',old_deactivate,owner,deactivate_key,reviewed_session);
+  perform pg_temp.expect(jsonb_array_length(public.pickup_read()->'up_next'->'players')=6,
+    'H2 old deactivation replay preserves the later session signup');
+  perform pg_temp.account('anon');
+  perform pg_temp.join_team(pg_temp.team(2),7,12);
+  perform pg_temp.join_team(pg_temp.team(3),13,18);
+  perform pg_temp.join_team(pg_temp.team(4),19,24);
+  perform pg_temp.join_team(pg_temp.team(5),27,29);
+  perform pg_temp.expect(not(public.pickup_read(owner) ? 'mine')
+    and jsonb_array_length(public.pickup_owned(owner)->'rows')=21
+    and jsonb_array_length(public.pickup_owned(owner,20)->'rows')=1
+    and public.pickup_owned(other)->'rows'='[]', 'L2 owned signups are scoped and paginated');
+  perform pg_temp.account('authenticated',actor);
+  perform pg_temp.require_success('close');
+  perform pg_temp.require_success('end','{"confirm":true}');
+  perform pg_temp.require_success('start','{}',owner,start_key);
+  perform pg_temp.expect(public.pickup_read()->'session'='null', 'M1 Start replay does not reopen an ended session');
+end $$;
 
 select 'Open Gym queue, privacy, credentials and session contracts passed' as result;
 rollback;

@@ -4,6 +4,7 @@ import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from time import time
 from uuid import uuid4
 
 database = os.environ["PICKUP_TEST_DATABASE"]
@@ -25,15 +26,20 @@ def literal(value):
     return "null" if value is None else "'" + str(value).replace("'", "''") + "'"
 
 
+def request_id():
+    stamp = f"{int(time() * 1000):012x}"
+    return f"{stamp[:8]}-{stamp[8:]}-7{str(uuid4())[15:]}"
+
+
 def act(name, sid=None, payload=None, browser=token, admin=False, key=None):
     role = "authenticated" if admin else "anon"
     uid = organizer if admin else ""
-    args = ", ".join(map(literal, [name, sid, key or uuid4(), browser, json.dumps(payload or {})]))
+    args = ", ".join(map(literal, [name, sid, key or request_id(), browser, json.dumps(payload or {})]))
     sql = f"set role {role}; set request.jwt.claim.sub='{uid}'; select public.pickup_action({args});"
     try:
         return json.loads(query(sql))
     except subprocess.CalledProcessError as error:
-        if any(message in error.stderr for message in ("already running", "ended or changed")):
+        if any(message in error.stderr for message in ("already running", "ended or changed", "profile changed")):
             return {"ok": False, "error": error.stderr.splitlines()[0]}
         raise
 
@@ -69,6 +75,21 @@ player_ids = json.loads(query("""
 """))
 
 try:
+    applicant = {"first": "Concurrent Request", "pin": "0123"}
+    same_key = request_id()
+    results = race(
+        lambda: act("request_profile", payload=applicant, key=same_key),
+        lambda: act("request_profile", payload=applicant, key=same_key),
+        lambda: act("request_profile", payload={**applicant, "pin": "0124"}, browser=second),
+    )
+    assert all(result["ok"] for result in results), results
+    assert query("select count(*) from pickup_internal.requests where first_name='Concurrent Request';") == "2"
+    edit = {"player": player_ids[0], "first": "Concurrency", "version": 0}
+    results = race(
+        lambda: act("edit_profile", payload={**edit, "last": "Edit A"}, admin=True),
+        lambda: act("edit_profile", payload={**edit, "last": "Edit B"}, admin=True, browser=second),
+    )
+    assert sum(result["ok"] for result in results) == 1, results
     starts = race(lambda: act("start", admin=True), lambda: act("start", admin=True, browser=second))
     assert sum(result["ok"] for result in starts) == 1, starts
     sid = next(result["session"] for result in starts if result["ok"])
@@ -79,9 +100,8 @@ try:
     )
     assert sum(r["ok"] for r in results) == 1, results
     assert snapshot()["session"]["occupied"] == 1
-    first = snapshot()["teams"][0]
     front = snapshot()["session"]["front"]
-    assert first["id"] == one
+    assert front == (one if results[0]["ok"] else two)
     assert sum(len(t["players"]) for t in snapshot()["teams"]) == 3
 
     # Two disjoint groups contend for the last three slots. The rejected group must have no spots.
@@ -109,18 +129,24 @@ try:
     assert act("close", sid, admin=True)["ok"]
     stale = snapshot()["session"]
     results = race(
-        lambda: act("end", sid, {"confirm": True}, admin=True),
+        lambda: act("end", sid, {"confirm": True, "revision": stale["revision"]}, admin=True),
         lambda: act("next", sid, {"target": second_team, "revision": stale["revision"], "pin": "6789"}, second),
     )
-    assert results[0]["ok"] and snapshot()["session"] is None, results
+    assert sum(result["ok"] for result in results) == 1, results
+    if results[1]["ok"]:
+        assert "queue changed" in results[0]["error"], results
+        revision = snapshot()["session"]["revision"]
+        assert act("end", sid, {"confirm": True, "revision": revision}, admin=True)["ok"]
+    assert snapshot()["session"] is None, results
     assert query("select count(*) from pickup_internal.receipts;") == "0"
     fresh = act("start", admin=True)["session"]
     assert not act("join", sid, {"team": one, "players": player_ids[:3]})["ok"]
     assert snapshot()["session"]["id"] == fresh
-    print("Concurrent singleton start, duplicate signup, last-slot contention, Next retries and session end passed.")
+    print("Concurrent same-name intake, edit versions, singleton start, last-slot contention, Next retries and End passed.")
 finally:
     # Only synthetic data in the isolated test database.
     query("delete from pickup_internal.sessions; delete from pickup_internal.limits; "
+          "delete from pickup_internal.requests where first_name='Concurrent Request'; "
           "delete from pickup_internal.players where first_name='Concurrency'; "
           f"delete from public.organizers where user_id='{organizer}'; "
           f"delete from auth.users where id='{organizer}';")
