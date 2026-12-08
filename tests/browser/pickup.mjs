@@ -69,7 +69,7 @@ async function handle(req, res) {
     json(res, 204);
     return;
   }
-  const route = path.match(/^\/rest\/v1\/rpc\/pickup_(read|action|directory|owned|signup_status)$/);
+  const route = path.match(/^\/rest\/v1\/rpc\/pickup_(read|action|directory|owned|signup_status|server_time)$/);
   if (req.method === "POST" && route) {
     const args = JSON.parse(await body(req));
     const uid = authIds.get(req.headers.authorization?.replace(/^Bearer /, "")) ?? "";
@@ -79,6 +79,7 @@ async function handle(req, res) {
       directory: ["p_search","p_offset","p_mode","p_team"],
       owned: ["p_browser","p_offset"],
       signup_status: ["p_team","p_mode","p_players"],
+      server_time: [],
       action: ["p_action","p_session_id","p_request_id","p_browser","p_payload"]
     }[route[1]];
     const values = columns.map(col => literal(col === "p_payload" ? JSON.stringify(args[col]) :
@@ -194,6 +195,10 @@ try {
   mobile.on("request", req => {
     if (/\/rpc\/pickup_(owned|directory)$/.test(req.url())) mobileReads.push(new URL(req.url()).pathname);
   });
+  await mobile.addInitScript(() => {
+    const currentTime = Date.now.bind(Date);
+    Date.now = () => currentTime() - 25 * 60 * 60 * 1000;
+  });
   await mobile.goto(origin + "/");
   assert.equal(await mobile.getByRole("link",{name:"Pickup",exact:true}).getAttribute("href"), "./pickup/");
   await mobile.getByRole("link",{name:"Pickup",exact:true}).click();
@@ -209,6 +214,10 @@ try {
   assert.equal(await button(dashboard,"Start session").count(),0);
   await button(dashboard,"Sign out").click();
   await login(dashboard,"organizer@example.test");
+  await dashboard.evaluate(() => {
+    const currentTime = Date.now.bind(Date);
+    Date.now = () => currentTime() + 11 * 60 * 1000;
+  });
   await button(dashboard,"Start session").click();
   await confirm(dashboard);
   await waitText(dashboard,"#session-status","Registration open");
@@ -231,8 +240,30 @@ try {
   await waitText(mobile,"#form-message","PINs must match");
   await profile.getByLabel("Confirm personal PIN").fill("0031");
   const readsBeforeRequest = mobileReads.length;
+  let clockReads = 0;
+  const clockRoute = origin + "/rest/v1/rpc/pickup_server_time";
+  const profileActionRoute = origin + "/rest/v1/rpc/pickup_action";
+  await mobile.route(clockRoute, async route => {
+    if (++clockReads === 1) await route.fulfill({status:503,body:"Clock unavailable"});
+    else await route.fallback();
+  });
+  await confirm(mobile,"Send request");
+  await waitText(mobile,"#form-message","Could not reach Open Gym to start this request");
+  assert.equal(receipts.filter(r => r.action === "request_profile").length,0);
+  await mobile.route(profileActionRoute, async route => {
+    const completed = await route.fetch();
+    assert.equal((await completed.json()).ok,true);
+    await route.abort("failed");
+  }, { times:1 });
+  await confirm(mobile,"Send request");
+  await waitText(mobile,"#form-message","Could not confirm the request");
   await confirm(mobile,"Send request");
   await waitText(mobile,"#pickup-message","Request sent");
+  const profileRetries = receipts.filter(r => r.action === "request_profile");
+  assert.equal(profileRetries.length,2);
+  assert.equal(profileRetries[0].id,profileRetries[1].id);
+  assert.equal(clockReads,2);
+  await mobile.unroute(clockRoute);
   await button(dashboard,"Player Requests (1)").click();
   await waitText(dashboard,"#directory-results","Mobile");
   await button(dashboard,"Approve").click();
@@ -383,16 +414,38 @@ try {
   await confirm(mobile);
   await waitText(tv,"#pickup-content","Up Next · Team 1",3000);
 
-  // With one place left, preserve the two still-eligible choices and require
-  // the player to remove one. A server conflict exercises the same refresh.
+  // Reconnect after a conflicted signup and a failed availability read.
+  // Preserve the two eligible picks and remove the one already signed up.
   const team3 = mobile.locator("article").filter({ has:mobile.getByRole("heading",{name:"Team 3",exact:true}) });
   await team3.getByRole("button",{name:"Add players"}).click();
   await modal(mobile).getByRole("checkbox",{name:"Browser Player 10",exact:true}).check();
   await modal(mobile).getByRole("checkbox",{name:"Browser Player 11",exact:true}).check();
+  await modal(mobile).getByRole("checkbox",{name:"Browser Player 12",exact:true}).check();
   broadcasts = false;
   await addPlayers("Team 3",[12,13,14,15]);
+  const availabilityRoute = origin + "/rest/v1/rpc/pickup_signup_status";
+  let availabilityReads = 0;
+  let releaseAvailability;
+  const availabilityGate = new Promise(resolve => { releaseAvailability = resolve; });
+  await mobile.route(availabilityRoute, async route => {
+    if (++availabilityReads === 1) {
+      await route.fulfill({status:503,body:"Availability unavailable"});
+      return;
+    }
+    await availabilityGate;
+    await route.fallback();
+  });
   await confirm(mobile,"Confirm signup");
+  await waitText(mobile,"#chosen","3 selected · Availability unverified");
+  assert.equal(await modal(mobile).getByRole("button",{name:"Confirm signup",exact:true}).isDisabled(),true);
+  await mobile.evaluate(() => window.dispatchEvent(new Event("online")));
+  await waitText(mobile,"#chosen","Checking availability");
+  assert.equal(await modal(mobile).getByRole("button",{name:"Confirm signup",exact:true}).isDisabled(),true);
+  releaseAvailability();
   await waitText(mobile,"#chosen","2 of 1 selected");
+  assert.equal(availabilityReads,2);
+  assert.equal(await button(mobile,"Remove Browser Player 12").count(),0);
+  await mobile.unroute(availabilityRoute);
   assert.equal(await modal(mobile).getByRole("button",{name:"Confirm signup",exact:true}).isDisabled(),true);
   await button(mobile,"Remove Browser Player 11").click();
   broadcasts = true;

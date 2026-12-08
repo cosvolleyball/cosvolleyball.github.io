@@ -32,12 +32,6 @@ const signupModes = ['join', 'sub', 'sub_override'];
 const revisionActions = ['end', 'next', 'previous', 'skip', 'remove_team', 'reorder'];
 const readArgs = (p_offset = 0) => ({ p_browser: token, p_offset, p_display: display });
 
-// The database uses the UUIDv7 timestamp to expire old operation IDs safely.
-function requestId() {
-  const random = crypto.randomUUID();
-  const time = Date.now().toString(16).padStart(12, '0');
-  return time.slice(0,8) + '-' + time.slice(8) + '-7' + random.slice(15);
-}
 let snapshot = null;
 let readError = false;
 let view = organizer ? 'queue' : (['queue', 'mine', 'players'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'queue');
@@ -458,16 +452,20 @@ function openDialog(name, id, extra) {
 
 function updateSelection() {
   if (!form || !$('chosen')) return;
-  $('chosen').innerHTML = '<p>' + form.selections.size + ' of ' + form.max + ' selected</p>' +
+  const availability = signupModes.includes(form.mode) && form.choicesUnverified;
+  const count = availability ? form.selections.size + ' selected · ' +
+    (form.loadingChoices ? 'Checking availability…' : 'Availability unverified') :
+    form.selections.size + ' of ' + form.max + ' selected';
+  $('chosen').innerHTML = '<p>' + count + '</p>' +
     (form.selections.size ? '<div class="pickup-actions">' + Array.from(form.selections.values(), p =>
       action('deselect', 'Remove ' + p.name, p.id)).join('') + '</div>' : '');
-  $('submit-action').disabled = pending || form.loadingChoices || form.blocked ||
+  $('submit-action').disabled = pending || form.choicesUnverified || form.blocked ||
     !form.selections.size || form.selections.size > form.max ||
     (form.mode === 'manage' && (!form.operation || (form.operation === 'move' && !form.team)));
 }
 
 async function refreshChoices(reconcile = false) {
-  if (!form?.mode || !$('choices') || form.attempt) return;
+  if (!form?.mode || !$('choices') || form.attempt || form.blocked) return;
   const current = form;
   const generation = ++dialogVersion;
   const results = $('choices');
@@ -476,6 +474,7 @@ async function refreshChoices(reconcile = false) {
   const message = signup ? 'No eligible players match. Already registered, cooling down or otherwise ineligible players are hidden.' :
     'No current signups match this search.';
   current.loadingChoices = true;
+  current.choicesUnverified = true;
   results.inert = true;
   updateSelection();
   try {
@@ -488,14 +487,16 @@ async function refreshChoices(reconcile = false) {
     if (generation !== dialogVersion || form !== current || !dialog.open) return;
     if (eligibility) {
       current.choiceRevision = eligibility.revision;
+      if (snapshot.session?.id === eligibility.session && snapshot.session.revision > eligibility.revision) return;
       current.max = eligibility.session === current.session ?
         Math.min(current.mode === 'join' ? 6 : 1, eligibility.room) : 0;
       const invalid = selected.filter(id => !eligibility.eligible.includes(id));
       for (const id of invalid) current.selections.delete(id);
-      if (reconcile && (!current.max || invalid.length || current.selections.size > current.max)) {
-        notice('form-message', !current.max ? 'This team no longer has an eligible spot.' :
+      if (reconcile) {
+        const conflict = !current.max ? 'This team no longer has an eligible spot.' :
           invalid.length ? 'Unavailable players were removed. Review your selection and current spots.' :
-            'There are fewer spots now. Remove players until your selection fits.', true);
+            current.selections.size > current.max ? 'There are fewer spots now. Remove players until your selection fits.' : '';
+        notice('form-message', conflict, Boolean(conflict));
       }
     }
     results.innerHTML = !current.max ? '<p>No available spots.</p>' : rows.length ?
@@ -505,14 +506,16 @@ async function refreshChoices(reconcile = false) {
         (current.selections.has(person.id) ? ' checked' : '') + '>' + esc(person.name) + '</label>').join('') +
       '</fieldset>' + pager('choice_page', current.offset, 40, rows.length > 40) : '<p>' + message + '</p>';
     current.options = rows;
-    current.loadingChoices = false;
+    current.choicesUnverified = false;
   } catch {
     if (generation !== dialogVersion || form !== current) return;
     current.options = [];
-    results.textContent = 'Could not load eligible players. Search again to retry.';
+    results.textContent = signup ? 'Could not load eligible players. Retrying when Open Gym reconnects.' :
+      'Could not load eligible players. Search again to retry.';
   } finally {
     if (generation === dialogVersion && form === current) {
-      results.inert = false;
+      current.loadingChoices = false;
+      results.inert = current.choicesUnverified;
       updateSelection();
     }
   }
@@ -526,7 +529,8 @@ function reviewDialog() {
     form.blocked = true;
     $('submit-action').disabled = true;
     notice('form-message', 'This Open Gym session changed. Close this dialog and check the current queue.', true);
-  } else if (signupModes.includes(name) && !form.loadingChoices && s.revision !== form.choiceRevision) {
+  } else if (signupModes.includes(name) && !form.loadingChoices &&
+    (form.choicesUnverified || s.revision !== form.choiceRevision)) {
     void refreshChoices(true);
   } else if ((revisionActions.includes(name) || (name === 'active_profile' && !payload.active)) &&
     ((s?.revision ?? null) !== payload.revision || (s?.id ?? null) !== session)) {
@@ -718,16 +722,30 @@ async function login(event) {
   }
 }
 
-function actionArgs(name, session, payload) {
-  return { p_action: name, p_session_id: session, p_request_id: requestId(), p_browser: token, p_payload: payload };
+async function actionArgs(name, session, payload) {
+  let requestId = crypto.randomUUID();
+  if (name === 'start' || name.endsWith('_profile') || name === 'reset_pin') {
+    const milliseconds = await rpc('server_time', {});
+    if (!Number.isSafeInteger(milliseconds) || milliseconds <= 0 || milliseconds >= 2 ** 48) {
+      throw new Error('Invalid Open Gym server time.');
+    }
+    const time = milliseconds.toString(16).padStart(12, '0');
+    requestId = time.slice(0,8) + '-' + time.slice(8) + '-7' + requestId.slice(15);
+  }
+  return { p_action: name, p_session_id: session, p_request_id: requestId, p_browser: token, p_payload: payload };
 }
 
 async function approveDirect(id, button) {
   const auth = authVersion;
-  if (directApproval?.p_payload.request !== id) directApproval = actionArgs('approve_profile', null, { request: id });
+  if (directApproval?.p_payload.request !== id) directApproval = null;
   pending = button.disabled = true;
   notice('pickup-message', 'Approving…');
   try {
+    if (!directApproval) {
+      const attempt = await actionArgs('approve_profile', null, { request: id });
+      if (auth !== authVersion) return;
+      directApproval = attempt;
+    }
     const result = await rpc('action', directApproval);
     if (auth !== authVersion) return;
     directApproval = null;
@@ -735,7 +753,9 @@ async function approveDirect(id, button) {
     void refresh();
   } catch (error) {
     if (auth !== authVersion) return;
-    if (error.code === 'P0001') {
+    if (!directApproval) {
+      notice('pickup-message', 'Could not reach Open Gym to start approval. Reconnect and try again.', true);
+    } else if (error.code === 'P0001') {
       directApproval = null;
       notice('pickup-message', error.message, true);
       void refresh();
@@ -756,15 +776,16 @@ async function submit(event) {
   if (pending || !form || form.blocked || $('submit-action').disabled || event.target.id !== 'pickup-form') return;
   const current = form;
   const auth = authVersion;
+  let name = current.attempt?.p_action ?? current.name;
+  let payload;
   if (!current.attempt) {
     const fields = Object.fromEntries(new FormData(event.target));
     if ('confirm_pin' in fields && fields.confirm_pin !== fields.pin) {
       notice('form-message','The two PINs must match.',true);
       return;
     }
-    const payload = { ...current.payload };
+    payload = { ...current.payload };
     for (const field of ['pin','first','last','nickname']) if (field in fields) payload[field] = fields[field];
-    let name = current.name;
     if (name === 'join') payload.players = Array.from(current.selections.keys());
     if (name === 'sub' || name === 'sub_override') payload.player = current.selections.keys().next().value;
     if (name === 'manage') {
@@ -778,9 +799,7 @@ async function submit(event) {
     if (name === 'move') payload.team = current.team;
     if (name === 'reorder') payload.relative = current.team;
     if (name === 'sub_override') name = 'sub';
-    current.attempt = actionArgs(name, current.session, payload);
   }
-  const name = current.attempt.p_action;
   pending = true;
   $('fields').inert = true;
   $('submit-action').disabled = true;
@@ -788,6 +807,11 @@ async function submit(event) {
   let refreshAfter = false;
   let rejection = '';
   try {
+    if (!current.attempt) {
+      const attempt = await actionArgs(name, current.session, payload);
+      if (form !== current || auth !== authVersion) return;
+      current.attempt = attempt;
+    }
     const data = await rpc('action', current.attempt);
     if (form !== current || auth !== authVersion) return;
     if (!data.ok) {
@@ -803,6 +827,10 @@ async function submit(event) {
     refreshAfter = true;
   } catch (error) {
     if (form !== current || auth !== authVersion) return;
+    if (!current.attempt) {
+      notice('form-message', 'Could not reach Open Gym to start this request. Reconnect and try again.', true);
+      return;
+    }
     rejection = error.code === 'P0001' ? error.message : '';
     notice('form-message', rejection ||
       'Could not confirm the request. Reconnect and try again in this dialog to safely retry.', true);
@@ -810,9 +838,9 @@ async function submit(event) {
     pending = false;
     if (form === current && dialog.open && auth === authVersion) {
       $('submit-action').disabled = false;
+      if (!current.attempt || rejection) $('fields').inert = false;
       if (rejection) {
         current.attempt = null;
-        $('fields').inert = false;
         if (signupModes.includes(current.mode)) void refreshChoices(true);
         else if (current.targetPicker || current.operation === 'move') void refreshTargets();
         reviewDialog();
