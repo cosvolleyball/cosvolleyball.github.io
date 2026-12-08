@@ -286,5 +286,38 @@ select pg_temp.expect(public.pickup_read()->'up_next'->>'number'='22'
   and public.pickup_read(null,0,true)->'teams'->0->>'number'='22',
   'Up Next remains visible in the first public page and Gym Display when twenty-one earlier teams are empty');
 
+-- Names without a surname use the same normalized label in both directories.
+select pg_temp.account('anon');
+select pg_temp.fail('request_profile','{"last":"","pin":"0042"}',repeat('e',64),'first name');
+select pg_temp.fail('request_profile','{"first":"Solo","pin":"42"}',repeat('e',64),'four-digit');
+select pg_temp.require_success('request_profile','{"first":"Solo","last":"  ","pin":"0042"}',repeat('e',64));
+select pg_temp.require_success('request_profile','{"first":"solo","last":null,"pin":"0042"}',repeat('e',64));
+select pg_temp.require_success('request_profile','{"first":"Solo","nickname":"Ace","pin":"0042"}',repeat('e',64));
+select pg_temp.account('authenticated','71111111-1111-4111-8111-111111111111');
+select pg_temp.expect(jsonb_array_length(public.pickup_directory('Solo',0,'requests'))=2,
+  'blank, omitted and null surnames follow the same duplicate check');
+select pg_temp.require_success('approve_profile',
+  jsonb_build_object('request',public.pickup_directory('Solo',0,'requests')->0->'id'));
+select pg_temp.expect(public.pickup_directory('SOLO',0,'admin')->0->>'name'='Solo'
+  and public.pickup_directory('Solo',0,'admin')->0->'last_name'='null'::jsonb,
+  'single-name approval stores null and generates a clean searchable label');
+select pg_temp.expect(public.pickup_directory('Ace',0,'requests')->0->'similar'='["Solo"]'::jsonb,
+  'organizer sees similar requests when both surnames are absent');
+select pg_temp.require_success('approve_profile',
+  jsonb_build_object('request',public.pickup_directory('Ace',0,'requests')->0->'id','last',''));
+select pg_temp.expect(public.pickup_directory('solo')->0->>'name'='Solo'
+  and public.pickup_directory('solo')->1->>'name'='Solo (Ace)'
+  and public.pickup_directory('ace')->0->>'name'='Solo (Ace)',
+  'nicknames distinguish and sort alongside a single-name profile');
+select pg_temp.fail('create_profile','{"first":"SOLO","pin":"0042"}',repeat('e',64),'display name');
+select pg_temp.require_success('create_profile','{"first":"OneName","pin":"0042"}');
+select pg_temp.require_success('edit_profile',jsonb_build_object(
+  'player',public.pickup_directory('OneName')->0->'id','first','OneName','last','Family'));
+select pg_temp.require_success('edit_profile',jsonb_build_object(
+  'player',public.pickup_directory('OneName')->0->'id','first','OneName','last',''));
+select pg_temp.expect(public.pickup_directory('OneName')->0->>'name'='OneName'
+  and public.pickup_directory('Family')='[]'::jsonb,
+  'explicitly clearing a saved surname updates the label and directory search');
+
 select 'Open Gym queue, privacy, credentials and session contracts passed' as result;
 rollback;

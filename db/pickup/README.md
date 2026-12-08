@@ -20,6 +20,7 @@ Use a disposable PostgreSQL 17 Supabase-compatible fixture with pgcrypto install
 
     psql -v ON_ERROR_STOP=1 -f db/pickup/preflight.sql
     psql -v ON_ERROR_STOP=1 -f db/pickup/migrations/20261207000001_open_gym.sql
+    psql -v ON_ERROR_STOP=1 -f db/pickup/migrations/20261208000436_open_gym_optional_last_name.sql
     psql -v ON_ERROR_STOP=1 -f db/pickup/tests/queue.sql
     PICKUP_TEST_DATABASE=pickup_dev python3 db/pickup/tests/concurrency.py
     npm ci --prefix tests

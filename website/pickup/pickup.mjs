@@ -20,7 +20,7 @@ const pin = (name = 'pin', label = 'Four-digit PIN') =>
   '<label>' + esc(label) + '<input type="password" name="' + esc(name) +
   '" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" autocomplete="off" required></label>';
 const profileFields = (person = {}, withPin = false) => [
-  ['first', 'First name', person.first_name, true], ['last', 'Last name', person.last_name, true],
+  ['first', 'First name', person.first_name, true], ['last', 'Last name (optional)', person.last_name, false],
   ['nickname', 'Nickname (optional)', person.nickname, false]
 ].map(([field, label, value, required]) => '<label>' + label + '<input name="' + field +
   '" value="' + esc(value) + '" maxlength="60"' + (required ? ' required' : '') + '></label>').join('') +
