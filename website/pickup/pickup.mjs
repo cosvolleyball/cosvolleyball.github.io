@@ -473,16 +473,18 @@ function dismissDialog() {
   form.choiceDirectoryRevision = null;
   form.choicesUnverified = true;
   form.loadingChoices = false;
+  form.blocked = false;
   renderDialog(undefined, true);
 }
 
 function updateSelection() {
   if (!form || !$('chosen')) return;
-  const availability = signupModes.includes(form.mode) && form.choicesUnverified;
+  const signup = signupModes.includes(form.mode);
+  const availability = signup && form.choicesUnverified;
   const count = availability ? form.selections.size + ' selected · ' +
     (form.loadingChoices ? 'Checking availability…' : 'Availability unverified') :
     form.selections.size + ' of ' + form.max + ' selected';
-  const showNames = !signupModes.includes(form.mode) || form.choiceDirectoryRevision === snapshot.directory_revision;
+  const showNames = !signup || form.choiceDirectoryRevision === snapshot.directory_revision;
   $('chosen').innerHTML = '<p>' + count + '</p>' +
     (showNames && form.selections.size ? '<div class="pickup-actions">' + Array.from(form.selections.values(), p =>
       action('deselect', 'Remove ' + p.name, p.id)).join('') + '</div>' : '');
