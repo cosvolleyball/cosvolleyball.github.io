@@ -198,9 +198,16 @@ begin
   perform pg_temp.expect(rows @> jsonb_build_array(jsonb_build_object('id',player,'name','Sky Box'))
     and ((select r from jsonb_array_elements(rows) r where r->>'name'='Sky Box')-'id'-'name')='{}',
     'picker returns only the player ID and nickname');
+  perform pg_temp.expect(public.pickup_signup_status(team,'join',array[player])->'labels'
+    =jsonb_build_object(player::text,'Sky Box')
+    and public.pickup_signup_status(gen_random_uuid(),'join',array[player])->'labels'='{}',
+    'signup status only returns the public label for an eligible selection on a valid team');
   perform pg_temp.require_success('join',jsonb_build_object('team',team,'players',jsonb_build_array(player)));
   perform pg_temp.expect(public.pickup_directory('sky box',0,'join',team) @> jsonb_build_array(jsonb_build_object('id',player)) is false,
     'a signed-up player cannot be selected again');
+  perform pg_temp.expect(public.pickup_signup_status(team,'join',array[player])->'labels'='{}'
+    and public.pickup_signup_status(team,'sub',array[substitute])->'labels'=jsonb_build_object(substitute::text,'High Five'),
+    'signup status omits ineligible IDs and uses the public label for substitutions');
   perform pg_temp.expect(public.pickup_directory('Private Substitute',0,'sub',team)='[]'
     and public.pickup_directory('High Five',0,'sub',team)=jsonb_build_array(jsonb_build_object('id',substitute,'name','High Five')),
     'substitute search uses the same public label');
