@@ -13,6 +13,7 @@
 .pickup-status[data-state="open"] { background: #e0f6e4; color: #145126 }
 .pickup-status[data-state="paused"], .pickup-status[data-state="closed"] { background: #fff1c9; color: #644206 }
 .pickup-tabs { margin-bottom: 16px; border-bottom: 1px solid var(--line) }
+.pickup-queue-registration { justify-content: flex-end; margin-bottom: .6rem }
 .pickup-main button, #pickup-dialog button { min-height: 44px }
 .pickup-main button:not(.button), #pickup-dialog button:not(.button) {
   background: white; border: 1px solid #a7bdc8; border-radius: 9px; color: var(--ink);
