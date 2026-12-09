@@ -51,6 +51,7 @@ let directoryRead = '';
 let directoryInFlight = '';
 let lastSessionControls = '';
 let form = null;
+let signupDraft = null;
 let dialogVersion = 0;
 let pageVersion = 0;
 let pending = false;
@@ -403,8 +404,6 @@ function openDialog(name, id, extra) {
   const person = directory.get(id);
   const queuePicker = ['join', 'sub', 'sub_override', 'manage'].includes(name);
   const targetPicker = ['move', 'reorder'].includes(name);
-  const profile = ['request_profile','create_profile','edit_profile','approve_profile'].includes(name);
-  const pinChange = ['reset_pin', 'shared_pin'].includes(name);
   const revisionBound = revisionActions.includes(name);
   const payload = revisionBound ? { revision: s.revision } : {};
   if (['next','previous','skip'].includes(name)) payload.target = id;
@@ -425,10 +424,19 @@ function openDialog(name, id, extra) {
     query: '', offset: 0, targetOffset: 0, targetPicker, attempt: null,
     choiceRevision: s?.revision, targetRevision: s?.revision
   };
+  renderDialog(person);
+}
+
+function renderDialog(person, restoringSignup = false) {
+  const s = snapshot.session;
+  const { name, payload, mode: queuePicker, targetPicker } = form;
+  const profile = ['request_profile','create_profile','edit_profile','approve_profile'].includes(name);
+  const pinChange = ['reset_pin', 'shared_pin'].includes(name);
   const text = prompts[name] ?? (name === 'active_profile' ? (payload.active
     ? 'Allow this profile to sign up again.' : 'Deactivate this profile and remove its queue and substitute spots.') : '');
   $('dialog-title').textContent = titles[name];
   const teamNumber = name === 'previous' ? s.undo_number : ['next','skip'].includes(name) ? s.front_number : null;
+  $('fields').inert = false;
   $('fields').innerHTML = (text ? '<p class="pickup-help">' + esc(text) + '</p>' : '') +
     (teamNumber ? '<p><strong>' + teamLabel(teamNumber) + '</strong></p>' : '') +
     (name === 'request_profile' ? '<p>Use your own name and choose a PIN. If you enter a nickname, it will appear as your public name. An organizer must approve your profile before you can sign up.</p>' : '') +
@@ -443,22 +451,42 @@ function openDialog(name, id, extra) {
     (name === 'next' || name === 'previous' ? (organizer ? '' : pin('pin','Shared Open Gym PIN')) : '');
   $('submit-action').textContent = name === 'request_profile' ? 'Send request' :
     name === 'join' ? 'Confirm signup' : name === 'end' ? 'Confirm end session' : 'Confirm';
+  dialog.querySelector('[data-close]').setAttribute('aria-label', signupDraft ? 'Back to signup' : 'Close dialog');
   notice('form-message', '');
   $('submit-action').disabled = queuePicker || targetPicker;
+  const search = $('selection-search');
+  if (search) search.value = form.query;
   if (!dialog.open) dialog.showModal();
-  else $('fields').querySelector('[name="first"]')?.focus();
-  if (queuePicker) void refreshChoices();
+  else (search ?? $('fields').querySelector('[name="first"]'))?.focus();
+  if (restoringSignup) reviewDialog();
+  else if (queuePicker) void refreshChoices();
   if (targetPicker) void refreshTargets();
+}
+
+function dismissDialog() {
+  if (!signupDraft) {
+    dialog.close();
+    return;
+  }
+  form = signupDraft;
+  signupDraft = null;
+  form.choiceDirectoryRevision = null;
+  form.choicesUnverified = true;
+  form.loadingChoices = false;
+  form.blocked = false;
+  renderDialog(undefined, true);
 }
 
 function updateSelection() {
   if (!form || !$('chosen')) return;
-  const availability = signupModes.includes(form.mode) && form.choicesUnverified;
+  const signup = signupModes.includes(form.mode);
+  const availability = signup && form.choicesUnverified;
   const count = availability ? form.selections.size + ' selected · ' +
     (form.loadingChoices ? 'Checking availability…' : 'Availability unverified') :
     form.selections.size + ' of ' + form.max + ' selected';
+  const showNames = !signup || form.choiceDirectoryRevision === snapshot.directory_revision;
   $('chosen').innerHTML = '<p>' + count + '</p>' +
-    (form.selections.size ? '<div class="pickup-actions">' + Array.from(form.selections.values(), p =>
+    (showNames && form.selections.size ? '<div class="pickup-actions">' + Array.from(form.selections.values(), p =>
       action('deselect', 'Remove ' + p.name, p.id)).join('') + '</div>' : '');
   $('submit-action').disabled = pending || form.choicesUnverified || form.blocked ||
     !form.selections.size || form.selections.size > form.max ||
@@ -472,6 +500,7 @@ async function refreshChoices(reconcile = false) {
   const results = $('choices');
   const selected = Array.from(current.selections.keys());
   const signup = signupModes.includes(current.mode);
+  const directoryRevision = snapshot.directory_revision;
   const message = signup ? 'No eligible players match. Already registered, cooling down or otherwise ineligible players are hidden.' :
     'No current signups match this search.';
   current.loadingChoices = true;
@@ -487,15 +516,27 @@ async function refreshChoices(reconcile = false) {
     ]);
     if (generation !== dialogVersion || form !== current || !dialog.open) return;
     if (eligibility) {
+      if (directoryRevision !== snapshot.directory_revision) {
+        void refreshChoices(true);
+        return;
+      }
       current.choiceRevision = eligibility.revision;
       if (snapshot.session?.id === eligibility.session && snapshot.session.revision > eligibility.revision) return;
       current.max = eligibility.session === current.session ?
         Math.min(current.mode === 'join' ? 6 : 1, eligibility.room) : 0;
-      const invalid = selected.filter(id => !eligibility.eligible.includes(id));
-      for (const id of invalid) current.selections.delete(id);
+      let removed = 0;
+      for (const id of selected) {
+        if (!current.selections.has(id)) continue;
+        if (Object.hasOwn(eligibility.labels, id)) {
+          current.selections.set(id, { id, name: eligibility.labels[id] });
+        } else {
+          current.selections.delete(id);
+          removed++;
+        }
+      }
       if (reconcile) {
         const conflict = !current.max ? 'This team no longer has an eligible spot.' :
-          invalid.length ? 'Unavailable players were removed. Review your selection and current spots.' :
+          removed ? 'Unavailable players were removed. Review your selection and current spots.' :
             current.selections.size > current.max ? 'There are fewer spots now. Remove players until your selection fits.' : '';
         notice('form-message', conflict, Boolean(conflict));
       }
@@ -507,6 +548,7 @@ async function refreshChoices(reconcile = false) {
         (current.selections.has(person.id) ? ' checked' : '') + '>' + esc(person.name) + '</label>').join('') +
       '</fieldset>' + pager('choice_page', current.offset, 40, rows.length > 40) : '<p>' + message + '</p>';
     current.options = rows;
+    current.choiceDirectoryRevision = directoryRevision;
     current.choicesUnverified = false;
   } catch {
     if (generation !== dialogVersion || form !== current) return;
@@ -523,15 +565,23 @@ async function refreshChoices(reconcile = false) {
 }
 
 function reviewDialog() {
-  if (!form || form.attempt || form.blocked || pending || !dialog.open) return;
+  if (!form || !dialog.open) return;
+  const signup = signupModes.includes(form.mode);
+  const directoryChanged = signup && form.choiceDirectoryRevision !== snapshot.directory_revision;
+  if (directoryChanged) {
+    $('choices').replaceChildren();
+    $('chosen').replaceChildren();
+    form.options = [];
+  }
+  if (form.attempt || form.blocked || pending) return;
   const s = snapshot.session;
   const { name, payload, session } = form;
-  if (signupModes.includes(name) && s?.id !== session) {
+  if (signup && s?.id !== session) {
     form.blocked = true;
     $('submit-action').disabled = true;
     notice('form-message', 'This Open Gym session changed. Close this dialog and check the current queue.', true);
-  } else if (signupModes.includes(name) && !form.loadingChoices &&
-    (form.choicesUnverified || s.revision !== form.choiceRevision)) {
+  } else if (signup && !form.loadingChoices &&
+    (directoryChanged || form.choicesUnverified || s.revision !== form.choiceRevision)) {
     void refreshChoices(true);
   } else if ((revisionActions.includes(name) || (name === 'active_profile' && !payload.active)) &&
     ((s?.revision ?? null) !== payload.revision || (s?.id ?? null) !== session)) {
@@ -607,7 +657,7 @@ function onClick(event) {
   const button = event.target.closest('button');
   if (!button || button.disabled || pending) return;
   if (button.hasAttribute('data-close')) {
-    dialog.close();
+    dismissDialog();
     return;
   }
   if (button.dataset.view) {
@@ -653,7 +703,14 @@ function onClick(event) {
     void refreshTargets();
   } else if (snapshot && !readError && (organizer ? snapshot.organizer : true)) {
     if (name === 'approve_direct') void approveDirect(id, button);
-    else openDialog(name, id, extra);
+    else {
+      if (name === 'request_profile' && dialog.contains(button) && signupModes.includes(form?.mode)) {
+        clearTimeout(timer);
+        dialogVersion++;
+        signupDraft = form;
+      }
+      openDialog(name, id, extra);
+    }
   }
 }
 
@@ -860,11 +917,15 @@ async function submit(event) {
 if (dialog) {
   dialog.addEventListener('close', () => {
     form = null;
+    signupDraft = null;
     dialogVersion++;
     $('fields').inert = false;
     $('fields').replaceChildren();
   });
-  dialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
+  dialog.addEventListener('cancel', event => {
+    if (pending || signupDraft) event.preventDefault();
+    if (!pending && signupDraft) dismissDialog();
+  });
   document.addEventListener('click', onClick);
   document.addEventListener('submit', submit);
   document.addEventListener('input', onInput);

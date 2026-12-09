@@ -322,6 +322,30 @@ try {
   await team.getByRole("button",{name:"Add players"}).click();
   await modal(mobile).getByRole("checkbox",{name:"Browser Player 01",exact:true}).check();
   const playerSearch = modal(mobile).getByLabel("Search by name or nickname");
+  // A profile edit refreshes both the picker and a selection outside the current results.
+  await playerSearch.fill("Browser Player 01");
+  await modal(mobile).getByRole("checkbox",{name:"Browser Player 01",exact:true}).waitFor();
+  await button(dashboard,"Player Directory").click();
+  await dashboard.getByLabel("Search by name or nickname").fill("Browser Player 01");
+  const firstPlayerProfile = dashboard.locator("#directory-results li").filter({hasText:"Browser Player 01"});
+  await firstPlayerProfile.getByRole("button",{name:"Edit",exact:true}).click();
+  await modal(dashboard).getByLabel("Nickname (optional)").fill("Steady Set");
+  await confirm(dashboard);
+  await waitText(mobile,"#choices","No eligible players match");
+  await button(mobile,"Remove Steady Set").waitFor();
+  await waitText(dashboard,"#directory-results","Steady Set");
+  assert.equal(await button(mobile,"Remove Browser Player 01").count(),0);
+  assert.equal(await modal(mobile).getByRole("checkbox",{name:"Browser Player 01",exact:true}).count(),0);
+
+  await modal(mobile).getByRole("button",{name:"Register New Player",exact:true}).click();
+  await firstPlayerProfile.getByRole("button",{name:"Edit",exact:true}).click();
+  await modal(dashboard).getByLabel("Nickname (optional)").fill("");
+  await confirm(dashboard);
+  await button(mobile,"Back to signup").click();
+  assert.equal(await playerSearch.inputValue(),"Browser Player 01");
+  await button(mobile,"Remove Browser Player 01").waitFor();
+  assert.ok(await modal(mobile).getByRole("checkbox",{name:"Browser Player 01",exact:true}).isChecked());
+  assert.equal(await button(mobile,"Remove Steady Set").count(),0);
   await playerSearch.fill("Browser Player 02");
   await waitText(mobile,"#choices","No eligible players match");
   await playerSearch.fill("Volley Ace");
@@ -353,6 +377,15 @@ try {
   for (const page of [mobile,tv]) {
     assert.ok(!(await page.locator("#pickup-content").textContent()).includes("Browser Player 02"));
   }
+  await button(mobile,"Add substitute").click();
+  const substitute = modal(mobile).getByRole("radio",{name:"Browser Player 03",exact:true});
+  await substitute.check();
+  await modal(mobile).getByRole("button",{name:"Register New Player",exact:true}).click();
+  await mobile.keyboard.press("Escape");
+  await button(mobile,"Remove Browser Player 03").waitFor();
+  assert.ok(await substitute.isChecked());
+  await button(mobile,"Close dialog").click();
+
   assert.ok(!mobileReads.some(path => path.endsWith("pickup_owned")));
   await button(mobile,"My Signups").click();
   await waitText(mobile,"#pickup-content","Volley Ace");
@@ -438,13 +471,14 @@ try {
   await confirm(mobile);
   await waitText(tv,"#pickup-content","Up Next · Team 1",3000);
 
-  // Reconnect after a conflicted signup and a failed availability read.
-  // Preserve the two eligible picks and remove the one already signed up.
+  // Capacity and eligibility can change while the player request form is open.
+  // Returning restores the same team, then reconnects if the availability check fails.
   const team3 = mobile.locator("article").filter({ has:mobile.getByRole("heading",{name:"Team 3",exact:true}) });
   await team3.getByRole("button",{name:"Add players"}).click();
   await modal(mobile).getByRole("checkbox",{name:"Browser Player 10",exact:true}).check();
   await modal(mobile).getByRole("checkbox",{name:"Browser Player 11",exact:true}).check();
   await modal(mobile).getByRole("checkbox",{name:"Browser Player 12",exact:true}).check();
+  await modal(mobile).getByRole("button",{name:"Register New Player",exact:true}).click();
   broadcasts = false;
   await addPlayers("Team 3",[12,13,14,15]);
   const availabilityRoute = origin + "/rest/v1/rpc/pickup_signup_status";
@@ -459,7 +493,7 @@ try {
     await availabilityGate;
     await route.fallback();
   });
-  await confirm(mobile,"Confirm signup");
+  await button(mobile,"Back to signup").click();
   await waitText(mobile,"#chosen","3 selected · Availability unverified");
   assert.equal(await modal(mobile).getByRole("button",{name:"Confirm signup",exact:true}).isDisabled(),true);
   await mobile.evaluate(() => window.dispatchEvent(new Event("online")));
@@ -469,6 +503,8 @@ try {
   await waitText(mobile,"#chosen","2 of 1 selected");
   assert.equal(availabilityReads,2);
   assert.equal(await button(mobile,"Remove Browser Player 12").count(),0);
+  assert.equal(await button(mobile,"Remove Browser Player 10").count(),1);
+  assert.equal(await button(mobile,"Remove Browser Player 11").count(),1);
   await mobile.unroute(availabilityRoute);
   assert.equal(await modal(mobile).getByRole("button",{name:"Confirm signup",exact:true}).isDisabled(),true);
   await button(mobile,"Remove Browser Player 11").click();
