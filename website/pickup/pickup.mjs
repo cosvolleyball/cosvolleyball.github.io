@@ -5,6 +5,8 @@ const mode = document.body.dataset.mode;
 const organizer = mode === 'organizer';
 const display = mode === 'display';
 const client = openConnection(organizer);
+// Public reads and unrelated actions continue to use the anonymous client.
+const queueAuth = !organizer && !display ? openConnection(true, false) : null;
 const token = display ? null : browserToken();
 const out = $('pickup-content');
 const dialog = $('pickup-dialog');
@@ -33,6 +35,7 @@ const searchBox = id => '<label class="pickup-search">Search by name or nickname
   id + '" maxlength="120" autocomplete="off"></label>';
 const teamLabel = n => 'Team ' + n;
 const signupModes = ['join', 'sub', 'sub_override'];
+const sharedPinActions = ['next', 'previous'];
 const revisionActions = ['end', 'next', 'previous', 'skip', 'remove_team', 'reorder'];
 const readArgs = (p_offset = 0) => ({ p_browser: token, p_offset, p_display: display });
 
@@ -45,6 +48,7 @@ let myRows = null;
 let requestInFlight = false;
 let queuedRefresh = false;
 let authVersion = 0;
+let queueAuthVersion = 0;
 let signedIn = false;
 let initialized = !organizer;
 let pageSearch = '';
@@ -70,10 +74,52 @@ function notice(id, text, error = false) {
   el.dataset.error = String(error);
 }
 
-async function rpc(name, args) {
-  const { data, error, status } = await client.rpc('pickup_' + name, args);
+async function rpc(name, args, connection = client) {
+  const { data, error, status } = await connection.rpc('pickup_' + name, args);
   if (error) throw Object.assign(error, { status });
   return data;
+}
+
+async function verifiedQueueOrganizer() {
+  const version = queueAuthVersion;
+  try {
+    const { data, error } = await queueAuth.auth.getSession();
+    const userId = data?.session?.user?.id;
+    if (error || !userId || version !== queueAuthVersion) return null;
+    // The same RLS-protected membership check is used by the COS organizer dashboard.
+    const membership = await queueAuth.from('organizers').select('user_id').eq('user_id', userId).maybeSingle();
+    return !membership.error && membership.data?.user_id === userId && version === queueAuthVersion ? userId : null;
+  } catch {
+    return null;
+  }
+}
+
+function bindQueueAuth() {
+  if (!queueAuth) return;
+  let userId = null;
+  queueAuth.auth.onAuthStateChange((event, session) => {
+    const previous = userId;
+    userId = session?.user?.id ?? null;
+    if (event === 'INITIAL_SESSION' || (previous === userId && event !== 'SIGNED_OUT')) return;
+    queueAuthVersion++;
+    if (form?.queueOrganizer && !pending && dialog.open) requireSharedPin(form);
+  });
+}
+
+function requireSharedPin(current, message = 'Organizer access could not be verified. Enter the shared Open Gym PIN.') {
+  current.queueOrganizer = null;
+  if (current.attempt || current.blocked) {
+    // An earlier submission may have succeeded. Require a fresh look at the queue.
+    current.blocked = true;
+    $('submit-action').disabled = true;
+    notice('form-message', 'Organizer access changed. Close this dialog and review the current queue.', true);
+    void refresh();
+    return;
+  }
+  renderDialog();
+  $('fields').querySelector('[name="pin"]')?.focus();
+  notice('form-message', message, true);
+  reviewDialog();
 }
 
 function actionFailure(error, retrying) {
@@ -465,7 +511,18 @@ function openDialog(name, id, extra) {
     query: '', offset: 0, targetOffset: 0, targetPicker, attempt: null,
     choiceRevision: s?.revision, targetRevision: s?.revision
   };
+  const current = form;
+  current.checkingQueueOrganizer = Boolean(queueAuth && sharedPinActions.includes(name));
   renderDialog(person);
+  if (current.checkingQueueOrganizer) {
+    void verifiedQueueOrganizer().then(userId => {
+      if (form !== current || !dialog.open || current.blocked) return;
+      current.checkingQueueOrganizer = false;
+      current.queueOrganizer = userId;
+      renderDialog(person);
+      reviewDialog();
+    });
+  }
 }
 
 function renderDialog(person, restoringSignup = false) {
@@ -473,6 +530,8 @@ function renderDialog(person, restoringSignup = false) {
   const { name, payload, mode: queuePicker, targetPicker } = form;
   const profile = ['request_profile','create_profile','edit_profile','approve_profile'].includes(name);
   const pinChange = ['reset_pin', 'shared_pin'].includes(name);
+  const needsSharedPin = sharedPinActions.includes(name) && !form.checkingQueueOrganizer &&
+    !form.queueOrganizer && !(organizer && snapshot.organizer === true);
   const text = prompts[name] ?? (name === 'active_profile' ? (payload.active
     ? 'Allow this profile to sign up again.' : 'Deactivate this profile and remove its queue and substitute spots.') : '');
   $('dialog-title').textContent = titles[name];
@@ -489,12 +548,12 @@ function renderDialog(person, restoringSignup = false) {
     (name === 'manage' ? '<div id="self-controls"></div>' : '') +
     (targetPicker ? '<div id="teams-choice"></div>' : '') +
     (pinChange ? pin('pin', name === 'shared_pin' ? 'New shared PIN' : 'New personal PIN') + pin('confirm_pin', 'Confirm new PIN') : '') +
-    (name === 'next' || name === 'previous' ? (organizer ? '' : pin('pin','Shared Open Gym PIN')) : '');
+    (needsSharedPin ? pin('pin','Shared Open Gym PIN') : '');
   $('submit-action').textContent = name === 'request_profile' ? 'Send request' :
     name === 'join' ? 'Confirm signup' : name === 'end' ? 'Confirm end session' : 'Confirm';
   dialog.querySelector('[data-close]').setAttribute('aria-label', signupDraft ? 'Back to signup' : 'Close dialog');
-  notice('form-message', '');
-  $('submit-action').disabled = queuePicker || targetPicker;
+  notice('form-message', form.checkingQueueOrganizer ? 'Checking organizer access…' : '');
+  $('submit-action').disabled = queuePicker || targetPicker || form.checkingQueueOrganizer || form.blocked;
   const search = $('selection-search');
   if (search) search.value = form.query;
   if (!dialog.open) dialog.showModal();
@@ -893,6 +952,20 @@ async function submit(event) {
   if (pending || !form || form.blocked || $('submit-action').disabled || event.target.id !== 'pickup-form') return;
   const current = form;
   const auth = authVersion;
+  const queueAuthAtSubmit = queueAuthVersion;
+  if (current.queueOrganizer) {
+    pending = $('submit-action').disabled = true;
+    const userId = await verifiedQueueOrganizer();
+    pending = false;
+    if (form !== current || !dialog.open) return;
+    if (userId !== current.queueOrganizer) {
+      requireSharedPin(current);
+      return;
+    }
+    reviewDialog();
+    if (current.blocked) return;
+    $('submit-action').disabled = false;
+  }
   const retrying = Boolean(current.attempt);
   let name = current.attempt?.p_action ?? current.name;
   let payload;
@@ -930,9 +1003,14 @@ async function submit(event) {
       if (form !== current || auth !== authVersion) return;
       current.attempt = attempt;
     }
-    const data = await rpc('action', current.attempt);
+    const data = await rpc('action', current.attempt, current.queueOrganizer ? queueAuth : client);
     if (form !== current || auth !== authVersion) return;
     if (!data.ok) {
+      if (current.queueOrganizer && (data.error === 'The PIN is incorrect.' || data.error?.startsWith('Too many PIN attempts.'))) {
+        current.attempt = null;
+        requireSharedPin(current, data.error === 'The PIN is incorrect.' ? undefined : data.error);
+        return;
+      }
       rejection = data.error;
       notice('form-message', rejection, true);
       return;
@@ -945,6 +1023,11 @@ async function submit(event) {
     refreshAfter = true;
   } catch (error) {
     if (form !== current || auth !== authVersion) return;
+    if (current.queueOrganizer && (error.status === 401 || error.status === 403)) {
+      if (!retrying) current.attempt = null;
+      requireSharedPin(current);
+      return;
+    }
     const failure = actionFailure(error, retrying);
     if (failure?.rejected) rejection = failure.message;
     notice('form-message', failure?.message ?? (current.attempt ?
@@ -953,7 +1036,8 @@ async function submit(event) {
   } finally {
     pending = false;
     if (form === current && dialog.open && auth === authVersion) {
-      $('submit-action').disabled = false;
+      if (current.queueOrganizer && queueAuthAtSubmit !== queueAuthVersion) requireSharedPin(current);
+      $('submit-action').disabled = Boolean(current.blocked);
       if (!current.attempt || rejection) $('fields').inert = false;
       if (rejection) {
         current.attempt = null;
@@ -967,6 +1051,7 @@ async function submit(event) {
           if (!revisionActions.includes(name)) current.blocked = true;
         }
       }
+      if (sharedPinActions.includes(name)) reviewDialog();
     }
     if (refreshAfter || rejection) void refresh();
   }
@@ -997,6 +1082,7 @@ if (display) {
 render();
 if (client) {
   bindAuth();
+  bindQueueAuth();
   watch(client, refresh);
   void refresh();
 }
