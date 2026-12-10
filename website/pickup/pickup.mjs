@@ -13,9 +13,13 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
 const params = (p_mode, p_search = '', p_offset = 0, p_team = null) =>
   ({ p_mode, p_search, p_offset, p_team });
 const disabled = value => value ? ' disabled' : '';
-const action = (name, label, id = '', extra = '', unavailable = false) =>
-  '<button type="button" data-action="' + esc(name) + '" data-id="' + esc(id) +
-  '" data-extra="' + esc(extra) + '"' + disabled(unavailable) + '>' + esc(label) + '</button>';
+const primaryActions = new Set(['request_profile', 'join', 'next', 'start', 'reopen', 'resume', 'create_profile', 'approve_direct']);
+const action = (name, label, id = '', extra = '', unavailable = false, icon = '') =>
+  '<button type="button" class="button' + (primaryActions.has(name) ? '' : ' secondary') +
+  (icon ? ' pickup-icon-button' : '') + '" data-action="' + esc(name) + '" data-id="' + esc(id) +
+  '" data-extra="' + esc(extra) + '"' + disabled(unavailable) +
+  (icon ? ' aria-label="' + esc(label) + '" title="' + esc(label) + '"><span aria-hidden="true">' + esc(icon) + '</span>' :
+    '>' + esc(label)) + '</button>';
 const pin = (name = 'pin', label = 'Four-digit PIN') =>
   '<label>' + esc(label) + '<input type="password" name="' + esc(name) +
   '" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" autocomplete="off" required></label>';
@@ -192,8 +196,9 @@ function status() {
   status.dataset.state = state;
 }
 
-function signupAction(name, label, person, team, unavailable = false) {
-  return action(name, label, person.id, [team, person.membership].join('/'), unavailable);
+function signupAction(name, label, person, team, unavailable = false, icon = '') {
+  return action(name, icon ? label + ' ' + person.name : label,
+    person.id, [team, person.membership].join('/'), unavailable, icon);
 }
 
 function fitDisplayNames() {
@@ -215,15 +220,21 @@ function teamCard(team, pos) {
   const controls =
     (!display && room && allowed && (s.open || organizer) ? action('join', 'Add players', team.id, room) : '') +
     (!display && front && room && allowed ? action('sub', 'Add substitute', team.id, room) : '') +
-    (organizer && front && room && allowed ? action('sub_override', 'Add substitute with override', team.id, room) : '') +
-    (organizer && allowed ? action('reorder', 'Reorder', team.id) + action('remove_team', 'Remove team', team.id) : '');
+    (organizer && front && room && allowed ? action('sub_override', 'Add substitute with override', team.id, room) : '');
   const label = front ? 'Up Next · ' : (display ? 'Waiting ' + pos + ' · ' : '');
+  const heading = '<h3>' + label + teamLabel(team.number) + '</h3>';
+  const teamHeading = organizer && allowed ? '<div class="pickup-team-heading">' + heading +
+    '<details class="pickup-team-menu" name="pickup-team-actions" data-team-menu="' + esc(team.id) + '">' +
+    '<summary aria-label="Actions for ' + esc(teamLabel(team.number)) + '"><span aria-hidden="true">⋯</span></summary>' +
+    '<div class="pickup-team-menu-actions">' + action('reorder', 'Reorder', team.id) +
+    action('remove_team', 'Remove team', team.id) + '</div></details></div>' : heading;
   const roster = team.players.map(p => '<li><span class="pickup-player-name">' + esc(p.name) +
     (p.sub ? '<span class="pickup-tag">SUB</span>' : '') + '</span>' +
-    (organizer && allowed ? ' ' + signupAction(p.sub ? 'withdraw_sub' : 'leave', 'Remove', p, team.id) +
-      (p.sub ? '' : ' ' + signupAction('move', 'Transfer', p, team.id)) : '') + '</li>').join('');
-  return '<article class="pickup-team" data-front="' + front + '"><h3>' + label + teamLabel(team.number) +
-    '</h3><p class="muted">' + (room ? room + (room === 1 ? ' spot open' : ' spots open') : 'Full · 6 players') + '</p>' +
+    (organizer && allowed ? '<div class="pickup-player-actions">' +
+      signupAction(p.sub ? 'withdraw_sub' : 'leave', 'Remove', p, team.id, false, '×') +
+      (p.sub ? '' : signupAction('move', 'Transfer', p, team.id, false, '⇄')) + '</div>' : '') + '</li>').join('');
+  return '<article class="pickup-team" data-front="' + front + '">' + teamHeading +
+    '<p class="muted">' + (room ? room + (room === 1 ? ' spot open' : ' spots open') : 'Full · 6 players') + '</p>' +
     (roster ? '<ul class="pickup-roster">' + roster + '</ul>' : '') +
     (controls ? '<div class="pickup-actions">' + controls + '</div>' : '') + '</article>';
 }
@@ -240,9 +251,10 @@ function queue() {
   else if (s.front_room > 0) summary = '<p>Up Next needs ' + s.front_room + (s.front_room === 1 ? ' more player.' : ' more players.') + '</p>';
   else summary = '<p>Up Next is full and ready to be called.</p>';
   return register + '<section class="pickup-panel"><h2>' + (s.front ? 'Up Next · ' + teamLabel(s.front_number) : 'Queue') + '</h2>' +
-    summary + '<div class="pickup-actions">' + action('next', 'Next Team', s.front, '', !allowed || !s.front || s.front_room !== 0) +
+    summary + '<div class="pickup-control-groups"><div class="pickup-actions" role="group" aria-label="Queue progression">' +
+    action('next', 'Next Team', s.front, '', !allowed || !s.front || s.front_room !== 0) +
     (s.can_skip && s.front_room > 0 ? action('skip', 'Skip Team', s.front, '', !allowed) : '') +
-    action('previous', 'Previous Team', s.undo, '', !allowed || !s.undo) +
+    action('previous', 'Previous Team', s.undo, '', !allowed || !s.undo) + '</div>' +
     (organizer ? action('add_team', 'Add empty team', '', '', !allowed) : '') + '</div></section>' +
     '<div class="pickup-grid">' + (upNext ? teamCard(upNext) : '') +
     snapshot.teams.filter(t => t.id !== upNext?.id).map(t => teamCard(t)).join('') + '</div>' +
@@ -267,12 +279,14 @@ function mySignups() {
 function sessionControls() {
   const s = snapshot.session;
   return '<section id="session-controls" class="pickup-panel"><div class="pickup-heading"><h2>Session Management</h2>' +
-    action('logout', 'Sign out') + '</div><div class="pickup-actions">' +
+    action('logout', 'Sign out') + '</div><div class="pickup-control-groups">' +
+    '<div class="pickup-actions" role="group" aria-label="Session and queue availability">' +
     (s ? action(s.open ? 'close' : 'reopen', s.open ? 'Close registrations' : 'Reopen registrations', '', '', readError) +
-      action(s.paused ? 'resume' : 'pause', s.paused ? 'Resume queue' : 'Pause queue', '', '', readError) +
-      action('end', 'End session', '', '', s.open || readError) :
+      action(s.paused ? 'resume' : 'pause', s.paused ? 'Resume queue' : 'Pause queue', '', '', readError) :
       action('start', 'Start session', '', '', readError)) +
-    action('shared_pin', 'Set shared PIN', '', '', readError) + '</div></section>';
+    '</div><div class="pickup-actions" role="group" aria-label="Session administration">' +
+    action('shared_pin', 'Set shared PIN', '', '', readError) +
+    (s ? action('end', 'End session', '', '', s.open || readError) : '') + '</div></div></section>';
 }
 
 function organizerHeader() {
@@ -327,6 +341,8 @@ function render(force = false) {
   }
   const active = document.activeElement;
   const activeData = out.contains(active) ? { ...active.dataset } : {};
+  const openTeam = out.querySelector('.pickup-team-menu[open]')?.dataset.teamMenu;
+  const activeMenu = active?.closest('.pickup-team-menu')?.dataset.teamMenu;
   if (!force && $('directory-search') && ['players', 'requests'].includes(view)) {
     const controls = sessionControls();
     if (lastSessionControls !== controls) {
@@ -339,6 +355,12 @@ function render(force = false) {
   }
   out.innerHTML = (organizer ? organizerHeader() : '') +
     (view === 'queue' ? queue() : view === 'mine' ? mySignups() : directoryPanel());
+  for (const menu of out.querySelectorAll('.pickup-team-menu')) {
+    if (menu.dataset.teamMenu === openTeam) menu.open = true;
+    if (menu.dataset.teamMenu === activeMenu && active.matches('summary')) {
+      menu.querySelector('summary').focus({ preventScroll: true });
+    }
+  }
   if (activeData.action || activeData.view) {
     const replacement = Array.from(out.querySelectorAll('[data-action], [data-view]')).find(b =>
       b.dataset.action === activeData.action && b.dataset.id === activeData.id && b.dataset.view === activeData.view);
@@ -673,6 +695,8 @@ function changeView(next) {
 }
 
 function onClick(event) {
+  const teamMenu = organizer ? out.querySelector('.pickup-team-menu[open]') : null;
+  if (teamMenu && !teamMenu.contains(event.target)) teamMenu.open = false;
   const button = event.target.closest('button');
   if (!button || button.disabled || pending) return;
   if (button.hasAttribute('data-close')) {
@@ -723,6 +747,10 @@ function onClick(event) {
   } else if (snapshot && !readError && (organizer ? snapshot.organizer : true)) {
     if (name === 'approve_direct') void approveDirect(id, button);
     else {
+      if (teamMenu?.contains(button)) {
+        teamMenu.open = false;
+        teamMenu.querySelector('summary').focus({ preventScroll: true });
+      }
       if (name === 'request_profile' && dialog.contains(button) && signupModes.includes(form?.mode)) {
         clearTimeout(timer);
         dialogVersion++;
@@ -731,6 +759,14 @@ function onClick(event) {
       openDialog(name, id, extra);
     }
   }
+}
+
+function onTeamMenuKey(event) {
+  if (event.key !== 'Escape' || dialog.open) return;
+  const teamMenu = out.querySelector('.pickup-team-menu[open]');
+  if (!teamMenu) return;
+  teamMenu.open = false;
+  if (teamMenu.contains(event.target)) teamMenu.querySelector('summary').focus({ preventScroll: true });
 }
 
 function onInput(event) {
@@ -949,6 +985,7 @@ if (dialog) {
     if (!pending && signupDraft) dismissDialog();
   });
   document.addEventListener('click', onClick);
+  if (organizer) document.addEventListener('keydown', onTeamMenuKey);
   document.addEventListener('submit', submit);
   document.addEventListener('input', onInput);
   document.addEventListener('change', onChange);

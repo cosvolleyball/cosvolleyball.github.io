@@ -12,14 +12,29 @@
 .pickup-status { border-radius: 999px; background: var(--navy); color: white; padding: .45rem .9rem; font-weight: 700 }
 .pickup-status[data-state="open"] { background: #e0f6e4; color: #145126 }
 .pickup-status[data-state="paused"], .pickup-status[data-state="closed"] { background: #fff1c9; color: #644206 }
-.pickup-tabs { margin-bottom: 16px; border-bottom: 1px solid var(--line) }
-.pickup-queue-registration { justify-content: flex-end; margin-bottom: .6rem }
-.pickup-main button, #pickup-dialog button { min-height: 44px }
+.pickup-tabs { gap: .25rem; margin-bottom: 12px; padding-bottom: .25rem; border-bottom: 1px solid var(--line) }
+.pickup-queue-registration { justify-content: flex-end; margin-bottom: .45rem }
+.pickup-main button, #pickup-dialog button { min-height: var(--pickup-target, 44px) }
 .pickup-main button:not(.button), #pickup-dialog button:not(.button) {
-  background: white; border: 1px solid #a7bdc8; border-radius: 9px; color: var(--ink);
-  padding: .45rem .75rem; font-weight: 650
+  background: white; border: 1px solid #bed3df; border-radius: 8px; color: var(--ink);
+  padding: .3rem .6rem; font-size: .875rem; font-weight: 650
 }
-.pickup-tabs button[aria-current] { background: var(--navy); border-color: var(--navy); color: white }
+.pickup-main .pickup-tabs button {
+  background: transparent; border-color: transparent; color: #456475; padding-inline: .55rem
+}
+.pickup-main .pickup-tabs button:hover { background: #e7f1f5 }
+.pickup-main .pickup-tabs button[aria-current] { background: #dff3f4; border-color: #badde0; color: #00616b }
+.pickup-main .button, #pickup-dialog .button {
+  background: #174d73; padding: .32rem .65rem; font-size: .875rem; font-weight: 700
+}
+.pickup-main .button.secondary, #pickup-dialog .button.secondary {
+  background: white; border-color: #bed3df; color: #204963; font-weight: 650
+}
+.pickup-main .button.secondary:hover:not(:disabled), #pickup-dialog .button.secondary:hover:not(:disabled) {
+  background: #ecf4f7
+}
+.pickup-main .button.secondary:is([data-action="end"], [data-action="remove_team"], [data-action="reject_profile"],
+  [data-action="leave"], [data-action="withdraw_sub"], [data-action="active_profile"][data-extra="false"]) { color: #792324 }
 .pickup-main button:disabled, #pickup-dialog button:disabled { opacity: .55; cursor: not-allowed }
 .pickup-message { border: 1px solid #8eabb9; border-radius: 10px; padding: .6rem .8rem; background: #f2fbfc }
 .pickup-message[data-error="true"] { border-color: #bd5b5b; background: #fff4f3; color: #792324 }
@@ -57,6 +72,59 @@
 .pickup-choice-count { max-height: 22dvh; overflow: auto; overflow-wrap: anywhere; margin-block: .4rem }
 .pickup-tag { font-size: .8em; font-weight: 700; margin-left: .4em }
 .pickup-help { max-width: 65ch }
+
+:is([data-mode="public"], [data-mode="organizer"]) { --pickup-target: 36px }
+.pickup-control-groups {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .9rem
+}
+#session-controls .pickup-control-groups { margin-top: .45rem }
+:is([data-mode="public"], [data-mode="organizer"]) .pickup-actions { gap: .35rem }
+:is([data-mode="public"], [data-mode="organizer"]) .pickup-panel { padding: 12px; margin-bottom: 10px }
+:is([data-mode="public"], [data-mode="organizer"]) .pickup-grid { gap: 9px; margin-block: 9px }
+:is([data-mode="public"], [data-mode="organizer"]) .pickup-team { padding: 11px 12px }
+:is([data-mode="public"], [data-mode="organizer"]) .pickup-team > .muted { margin: .2rem 0; font-size: .875rem }
+:is([data-mode="public"], [data-mode="organizer"]) .pickup-team .pickup-roster { margin-block: .25rem }
+:is([data-mode="public"], [data-mode="organizer"]) .pickup-roster li { padding-block: .2rem }
+:is([data-mode="public"], [data-mode="organizer"]) .pickup-team > .pickup-actions { margin-top: .4rem }
+[data-mode="organizer"] .pickup-roster li, .pickup-team-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: .4rem
+}
+[data-mode="organizer"] .pickup-roster li { padding-block: 0 }
+.pickup-player-actions { display: flex; flex: none; gap: .2rem }
+.pickup-team-menu { position: relative; flex: none }
+.pickup-team-menu[open] { z-index: 2 }
+.pickup-team-menu > summary, .pickup-main .pickup-icon-button {
+  min-inline-size: var(--pickup-target); padding: 0; font-size: 1.2rem; line-height: 1
+}
+.pickup-team-menu > summary {
+  display: grid; place-items: center; min-height: var(--pickup-target);
+  background: white; border: 1px solid #bed3df; border-radius: 8px; color: #204963; cursor: pointer; list-style: none
+}
+.pickup-team-menu > summary::-webkit-details-marker { display: none }
+.pickup-team-menu > summary:hover, .pickup-team-menu[open] > summary { background: #ecf4f7 }
+.pickup-team-menu-actions {
+  position: absolute; inset-block-start: calc(100% + .2rem); inset-inline-end: 0;
+  display: grid; gap: .2rem; min-width: max-content; padding: .25rem;
+  background: white; border: 1px solid #bed3df; border-radius: 9px; box-shadow: 0 6px 16px #072b4426
+}
+.pickup-main .pickup-team-menu-actions .button { justify-content: flex-start; border-color: transparent }
+.pickup-main .pickup-team[data-front="true"] > .pickup-actions .button:not(.secondary) { background: #245d84 }
+.pickup-main .pickup-team[data-front="true"] > .pickup-actions .button.secondary,
+.pickup-main .pickup-team[data-front="true"] .pickup-icon-button,
+.pickup-team[data-front="true"] .pickup-team-menu > summary {
+  background: transparent; border-color: #9ab6c8; color: white
+}
+.pickup-main .pickup-team[data-front="true"] .pickup-icon-button:is([data-action="leave"], [data-action="withdraw_sub"]) {
+  color: #ffd4d2
+}
+.pickup-main .pickup-team[data-front="true"] > .pickup-actions .button.secondary:hover,
+.pickup-main .pickup-team[data-front="true"] .pickup-icon-button:hover,
+.pickup-team[data-front="true"] .pickup-team-menu > summary:hover,
+.pickup-team[data-front="true"] .pickup-team-menu[open] > summary { background: #1c4765 }
+@media (max-width: 650px), (pointer: coarse) {
+  :is([data-mode="public"], [data-mode="organizer"]) { --pickup-target: 44px }
+}
+
 [data-mode="display"] { background: var(--deep); color: white; overflow: hidden }
 [data-mode="display"] .pickup-main { width: 100%; max-width: none; padding: 2.1vh 2.5vw }
 [data-mode="display"] h1 { font-size: clamp(1.6rem, 5vh, 4rem) }
