@@ -7,9 +7,9 @@ const production = {
 };
 const config = location.hostname === 'cosvolleyball.github.io' ? production : window.PICKUP_STAGING_CONFIG;
 
-export function openConnection(organizer) {
+export function openConnection(authenticated, detectSessionInUrl = authenticated) {
   if (!config) return null;
-  const auth = organizer ? {} : {
+  const auth = authenticated ? { detectSessionInUrl } : {
     persistSession: false, autoRefreshToken: false, detectSessionInUrl: false,
     storageKey: 'cos-pickup-anonymous'
   };
