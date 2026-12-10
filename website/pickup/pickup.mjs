@@ -67,9 +67,27 @@ function notice(id, text, error = false) {
 }
 
 async function rpc(name, args) {
-  const { data, error } = await client.rpc('pickup_' + name, args);
-  if (error) throw error;
+  const { data, error, status } = await client.rpc('pickup_' + name, args);
+  if (error) throw Object.assign(error, { status });
   return data;
+}
+
+function actionFailure(error, retrying) {
+  if (error.code === 'P0001' && error.message) return { message: error.message, rejected: true };
+  if (error.status === 429) {
+    return { message: 'Open Gym is receiving too many requests. Wait a moment and try again.' };
+  }
+  if (error.status === 408 || error.status >= 500) {
+    return { message: 'Open Gym could not confirm this request. Try again here to safely retry.' };
+  }
+  // An HTTP rejection alone does not resolve an earlier attempt with a lost response.
+  if (error.status === 401 || error.status === 403) {
+    return { message: 'Open Gym denied this request. Check your access and try again.', rejected: !retrying };
+  }
+  if (error.status >= 400 && error.status < 500) {
+    return { message: 'Open Gym rejected this request. Try again or contact an organizer.', rejected: !retrying };
+  }
+  return null;
 }
 
 function bindAuth() {
@@ -797,6 +815,7 @@ async function actionArgs(name, session, payload) {
 async function approveDirect(id, button) {
   const auth = authVersion;
   if (directApproval?.p_payload.request !== id) directApproval = null;
+  const retrying = Boolean(directApproval);
   pending = button.disabled = true;
   notice('pickup-message', 'Approving…');
   try {
@@ -812,12 +831,15 @@ async function approveDirect(id, button) {
     void refresh();
   } catch (error) {
     if (auth !== authVersion) return;
-    if (!directApproval) {
-      notice('pickup-message', 'Could not reach Open Gym to start approval. Reconnect and try again.', true);
-    } else if (error.code === 'P0001') {
+    const failure = actionFailure(error, retrying);
+    if (failure?.rejected) {
       directApproval = null;
-      notice('pickup-message', error.message, true);
       void refresh();
+    }
+    if (failure) {
+      notice('pickup-message', failure.message, true);
+    } else if (!directApproval) {
+      notice('pickup-message', 'Could not reach Open Gym to start approval. Reconnect and try again.', true);
     } else {
       notice('pickup-message', 'Could not confirm approval. Click Approve again to safely retry.', true);
     }
@@ -835,6 +857,7 @@ async function submit(event) {
   if (pending || !form || form.blocked || $('submit-action').disabled || event.target.id !== 'pickup-form') return;
   const current = form;
   const auth = authVersion;
+  const retrying = Boolean(current.attempt);
   let name = current.attempt?.p_action ?? current.name;
   let payload;
   if (!current.attempt) {
@@ -886,13 +909,11 @@ async function submit(event) {
     refreshAfter = true;
   } catch (error) {
     if (form !== current || auth !== authVersion) return;
-    if (!current.attempt) {
-      notice('form-message', 'Could not reach Open Gym to start this request. Reconnect and try again.', true);
-      return;
-    }
-    rejection = error.code === 'P0001' ? error.message : '';
-    notice('form-message', rejection ||
-      'Could not confirm the request. Reconnect and try again in this dialog to safely retry.', true);
+    const failure = actionFailure(error, retrying);
+    if (failure?.rejected) rejection = failure.message;
+    notice('form-message', failure?.message ?? (current.attempt ?
+      'Could not confirm the request. Reconnect and try again in this dialog to safely retry.' :
+      'Could not reach Open Gym to start this request. Reconnect and try again.'), true);
   } finally {
     pending = false;
     if (form === current && dialog.open && auth === authVersion) {
