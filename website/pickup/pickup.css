@@ -1,3 +1,4 @@
+.site-nav > a[aria-current="page"] { text-decoration: underline; text-underline-offset: .25em; text-decoration-thickness: 1px }
 .pickup-main { width: min(1180px, 100%); margin: auto; padding: 28px clamp(14px, 3.5vw, 38px) 56px }
 .pickup-main h1, .pickup-main h2, .pickup-main h3, #pickup-dialog h2 {
   margin: 0; font: 700 clamp(1.5rem, 4vw, 2.1rem)/1.06 'Barlow Condensed', sans-serif
@@ -13,8 +14,8 @@
 .pickup-status[data-state="open"] { background: #e0f6e4; color: #145126 }
 .pickup-status[data-state="paused"], .pickup-status[data-state="closed"] { background: #fff1c9; color: #644206 }
 .pickup-tabs { gap: .25rem; margin-bottom: 12px; padding-bottom: .25rem; border-bottom: 1px solid var(--line) }
-.pickup-queue-registration { justify-content: flex-end; margin-bottom: .45rem }
-.pickup-main button, #pickup-dialog button { min-height: var(--pickup-target, 44px) }
+.pickup-queue-actions { justify-content: flex-end; margin-bottom: .45rem }
+.pickup-main button, #pickup-dialog button, .pickup-queue-actions > .button { min-height: var(--pickup-target, 44px) }
 .pickup-main button:not(.button), #pickup-dialog button:not(.button) {
   background: white; border: 1px solid #bed3df; border-radius: 8px; color: var(--ink);
   padding: .3rem .6rem; font-size: .875rem; font-weight: 650

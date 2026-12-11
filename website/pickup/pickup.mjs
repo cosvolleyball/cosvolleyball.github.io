@@ -287,16 +287,17 @@ function teamCard(team, pos) {
 
 function queue() {
   const s = snapshot.session;
-  const register = organizer ? '' : '<div class="pickup-actions pickup-queue-registration">' +
+  const queueActions = organizer ? '' : '<div class="pickup-actions pickup-queue-actions">' +
+    '<a class="button secondary" href="./display/">Kiosk</a>' +
     action('request_profile', 'Register New Player', '', '', readError) + '</div>';
-  if (!s) return register + '<section class="pickup-panel"><h2>The queue is closed</h2><p>An organizer will open the next session.</p></section>';
+  if (!s) return queueActions + '<section class="pickup-panel"><h2>The queue is closed</h2><p>An organizer will open the next session.</p></section>';
   const allowed = !readError && (organizer || !s.paused);
   const upNext = snapshot.up_next;
   let summary = '';
   if (!s.front) summary = '<p>No teams are waiting. Choose an open team to sign up.</p>';
   else if (s.front_room > 0) summary = '<p>Up Next needs ' + s.front_room + (s.front_room === 1 ? ' more player.' : ' more players.') + '</p>';
   else summary = '<p>Up Next is full and ready to be called.</p>';
-  return register + '<section class="pickup-panel"><h2>' + (s.front ? 'Up Next · ' + teamLabel(s.front_number) : 'Queue') + '</h2>' +
+  return queueActions + '<section class="pickup-panel"><h2>' + (s.front ? 'Up Next · ' + teamLabel(s.front_number) : 'Queue') + '</h2>' +
     summary + '<div class="pickup-control-groups"><div class="pickup-actions" role="group" aria-label="Queue progression">' +
     action('next', 'Next Team', s.front, '', !allowed || !s.front || s.front_room !== 0) +
     (s.can_skip && s.front_room > 0 ? action('skip', 'Skip Team', s.front, '', !allowed) : '') +
